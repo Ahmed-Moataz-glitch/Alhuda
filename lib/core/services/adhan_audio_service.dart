@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:alhuda/core/services/notification_services.dart';
 import 'package:alhuda/core/services/prayer_scheduler_service.dart';
@@ -119,7 +120,15 @@ class AdhanAudioService extends ChangeNotifier {
         notifyListeners();
       }
       try {
-        _channel.invokeMethod('setPersistentNotificationEnabled', {
+        final stoppedNatively =
+            await _channel.invokeMethod<bool>('consumeNativePersistentStopped') ??
+                false;
+        if (stoppedNatively) {
+          _isPersistentNotificationEnabled = false;
+          await _saveSettings();
+          notifyListeners();
+        }
+        await _channel.invokeMethod('setPersistentNotificationEnabled', {
           'enabled': _isPersistentNotificationEnabled,
         });
       } catch (_) {}
@@ -173,6 +182,7 @@ class AdhanAudioService extends ChangeNotifier {
 
     _completeSubscription = _player.onPlayerComplete.listen((_) {
       _currentPlayingSound = null;
+      _currentPrayerName = '';
       _playerState = PlayerState.completed;
       _position = Duration.zero;
       _stopMonitoring();
@@ -218,8 +228,27 @@ class AdhanAudioService extends ChangeNotifier {
       await resume();
     } else if (call.method == 'onPersistentNotificationUpdate') {
       if (_isPersistentNotificationEnabled) {
-        await PrayerSchedulerService().updatePersistentPrayerNotification();
+        DateTime? minAfter;
+        if (call.arguments is Map) {
+          final millis =
+              (call.arguments['minAfterMillis'] as num?)?.toInt() ?? 0;
+          if (millis > 0) {
+            minAfter = DateTime.fromMillisecondsSinceEpoch(millis);
+          }
+        }
+        await PrayerSchedulerService().updatePersistentPrayerNotification(
+          minAfterTime: minAfter,
+        );
       }
+    } else if (call.method == 'onPersistentNotificationStopped') {
+      _isPersistentNotificationEnabled = false;
+      await _saveSettings();
+      try {
+        await _channel.invokeMethod('setPersistentNotificationEnabled', {
+          'enabled': false,
+        });
+      } catch (_) {}
+      notifyListeners();
     }
   }
 
@@ -252,16 +281,45 @@ class AdhanAudioService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _applyNativeAdhanVolume() async {
+  Future<double> _applyNativeAdhanVolume() async {
     try {
-      await _channel.invokeMethod('setAdhanVolume', {'volume': _adhanVolume});
+      final res = await _channel.invokeMethod<dynamic>('setAdhanVolume', {
+        'volume': _adhanVolume,
+      });
+      if (res is num) return res.toDouble().clamp(0.1, 1.0);
+    } catch (_) {}
+    return _adhanVolume;
+  }
+
+  Future<double> _applyNativePrePrayerVolume() async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('setAdhanVolume', {
+        'volume': _prePrayerVolume,
+      });
+      if (res is num) return res.toDouble().clamp(0.1, 1.0);
+    } catch (_) {}
+    return _prePrayerVolume;
+  }
+
+  Future<void> _applyAndSyncInAppAlarmVolume() async {
+    final pv = await _applyNativeAdhanVolume();
+    if (isPlaying && _currentPrayerName.isNotEmpty) {
+      await _player.setVolume(pv);
+    }
+  }
+
+  Future<void> _updateLiveNativeAdhanVolumeIfPlaying() async {
+    try {
+      await _channel.invokeMethod<dynamic>('updateLiveAdhanVolume', {
+        'volume': _adhanVolume,
+      });
     } catch (_) {}
   }
 
-  Future<void> _applyNativePrePrayerVolume() async {
-    try {
-      await _channel.invokeMethod('setAdhanVolume', {'volume': _prePrayerVolume});
-    } catch (_) {}
+  @visibleForTesting
+  static double computePreviewGain(double volume) {
+    final clamped = volume.clamp(0.1, 1.0);
+    return math.pow(clamped, 1.75).toDouble().clamp(0.015, 1.0);
   }
 
   Future<void> _restoreNativeAlarmVolume() async {
@@ -280,21 +338,31 @@ class AdhanAudioService extends ChangeNotifier {
   double get prePrayerVolume => _prePrayerVolume;
   Map<String, bool> get prayerAlerts => Map.unmodifiable(_prayerAlerts);
 
-  void setAdhanVolume(double volume) {
+  void setAdhanVolume(double volume, {bool reschedule = true}) {
     _adhanVolume = volume.clamp(0.1, 1.0);
-    _player.setVolume(_adhanVolume);
-    if (isPlaying && _currentPrayerName.isNotEmpty) {
-      _applyNativeAdhanVolume();
+    if (isPlaying || _currentPlayingSound != null) {
+      if (_currentPrayerName.isNotEmpty) {
+        unawaited(_applyAndSyncInAppAlarmVolume());
+      } else {
+        _player.setVolume(computePreviewGain(_adhanVolume));
+      }
+    } else {
+      unawaited(_updateLiveNativeAdhanVolumeIfPlaying());
     }
     notifyListeners();
     _saveSettings();
-    PrayerSchedulerService().scheduleUpcomingPrayers(null);
+    if (reschedule) {
+      PrayerSchedulerService().scheduleUpcomingPrayers(null);
+    }
   }
 
-  void setPrePrayerVolume(double volume) {
+  void setPrePrayerVolume(double volume, {bool reschedule = true}) {
     _prePrayerVolume = volume.clamp(0.1, 1.0);
     notifyListeners();
     _saveSettings();
+    if (reschedule) {
+      PrayerSchedulerService().scheduleUpcomingPrayers(null);
+    }
   }
 
   bool isPrayerAlertEnabled(String prayerName) {
@@ -370,9 +438,8 @@ class AdhanAudioService extends ChangeNotifier {
     } catch (_) {}
     if (!enabled) {
       await NotificationServices.cancelPersistentPrayerNotification();
-    } else {
-      await PrayerSchedulerService().updatePersistentPrayerNotification();
     }
+    await PrayerSchedulerService().scheduleUpcomingPrayers(null);
   }
 
   Future<void> togglePrePrayerAlert(bool enabled) async {
@@ -424,9 +491,10 @@ class AdhanAudioService extends ChangeNotifier {
           ),
         ),
       );
-      await _applyNativePrePrayerVolume();
-      await voicePlayer.setVolume(_prePrayerVolume);
+      final playerVolume = await _applyNativePrePrayerVolume();
+      await voicePlayer.setVolume(playerVolume);
       await voicePlayer.play(AssetSource(assetPath));
+      await voicePlayer.setVolume(playerVolume);
 
       try {
         await completer.future.timeout(
@@ -518,10 +586,11 @@ class AdhanAudioService extends ChangeNotifier {
         ),
       );
 
+      double playerVolume = computePreviewGain(_adhanVolume);
       if (!isPreview) {
-        await _applyNativeAdhanVolume();
+        playerVolume = await _applyNativeAdhanVolume();
       }
-      await _player.setVolume(_adhanVolume);
+      await _player.setVolume(playerVolume);
 
       if (sound.sourceType == AdhanAudioSourceType.asset) {
         // Remove 'assets/' prefix if present for AssetSource in audioplayers
@@ -532,6 +601,7 @@ class AdhanAudioService extends ChangeNotifier {
       } else {
         await _player.play(UrlSource(sound.source));
       }
+      await _player.setVolume(playerVolume);
 
       if (!isPreview) {
         await _startMonitoring();
@@ -581,8 +651,16 @@ class AdhanAudioService extends ChangeNotifier {
   }
 
   Future<void> resume() async {
+    double playerVolume = computePreviewGain(_adhanVolume);
+    if (_currentPrayerName.isNotEmpty) {
+      playerVolume = await _applyNativeAdhanVolume();
+    }
+    await _player.setVolume(playerVolume);
     await _player.resume();
-    await _startMonitoring();
+    await _player.setVolume(playerVolume);
+    if (_currentPrayerName.isNotEmpty) {
+      await _startMonitoring();
+    }
     if (_currentPlayingSound != null && !_isPersistentNotificationEnabled) {
       await NotificationServices.showAdhanControlNotification(
         id: _currentNotificationId,

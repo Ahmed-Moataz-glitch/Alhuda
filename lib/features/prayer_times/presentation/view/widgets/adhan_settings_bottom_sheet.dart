@@ -346,9 +346,16 @@ class _AdhanSettingsBottomSheetState extends State<AdhanSettingsBottomSheet> {
                     divisions: 9,
                     onChanged: (val) {
                       if (isPrePrayerTab) {
-                        _audioService.setPrePrayerVolume(val);
+                        _audioService.setPrePrayerVolume(val, reschedule: false);
                       } else {
-                        _audioService.setAdhanVolume(val);
+                        _audioService.setAdhanVolume(val, reschedule: false);
+                      }
+                    },
+                    onChangeEnd: (val) {
+                      if (isPrePrayerTab) {
+                        _audioService.setPrePrayerVolume(val, reschedule: true);
+                      } else {
+                        _audioService.setAdhanVolume(val, reschedule: true);
                       }
                     },
                   ),
@@ -909,7 +916,7 @@ class _AdhanSettingsBottomSheetState extends State<AdhanSettingsBottomSheet> {
                   content: const Directionality(
                     textDirection: TextDirection.rtl,
                     child: Text(
-                      'تمت جدولة تنبيه الأذان بدقة بعد 10 ثوانٍ.. اقفل شاشة هاتفك الآن لتجربة ظهور المنبه وإيقافه بأزرار الصوت!',
+                      'تمت جدولة الأذان بعد 10 ثوانٍ.. اقفل شاشة هاتفك لتجربة انطلاق الأذان وبقاء الإشعار الدائم ظاهراً وإيقافه بأزرار الصوت أو من الإشعار!',
                     ),
                   ),
                   backgroundColor: AppColors.primary,

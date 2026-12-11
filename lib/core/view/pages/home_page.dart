@@ -72,7 +72,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _checkNotificationOnResume() async {
     try {
       final isEnabled = await NotificationServices.areNotificationsEnabled();
-      if (isEnabled &&
+      if (PrayerSchedulerService().needsDailyReschedule) {
+        await PrayerSchedulerService().scheduleUpcomingPrayers(null);
+      } else if (isEnabled &&
           AdhanAudioService.instance.isPersistentNotificationEnabled) {
         await PrayerSchedulerService().updatePersistentPrayerNotification();
       }

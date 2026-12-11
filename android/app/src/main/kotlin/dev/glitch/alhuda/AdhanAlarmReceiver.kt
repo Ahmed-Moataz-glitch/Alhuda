@@ -8,6 +8,8 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 
@@ -19,6 +21,9 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         const val ACTION_PRAYER_ALARM = "dev.glitch.alhuda.ACTION_PRAYER_ALARM"
         const val ACTION_PRE_PRAYER_ALARM = "dev.glitch.alhuda.ACTION_PRE_PRAYER_ALARM"
         const val ACTION_UPDATE_NOTIFICATION = "dev.glitch.alhuda.ACTION_UPDATE_NOTIFICATION"
+        const val ACTION_STOP_PERSISTENT = "dev.glitch.alhuda.ACTION_STOP_PERSISTENT"
+        const val ACTION_RESTORE_PERSISTENT = "dev.glitch.alhuda.ACTION_RESTORE_PERSISTENT"
+        const val ACTION_STOP_ADHAN = "dev.glitch.alhuda.ACTION_STOP_ADHAN"
 
         const val EXTRA_ALARM_ID = "alarm_id"
         const val EXTRA_TYPE = "type"
@@ -30,6 +35,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_IS_ALARM_MODE = "is_alarm_mode"
         const val EXTRA_PRE_MINUTES = "pre_prayer_minutes"
+        const val EXTRA_TRIGGER_AT_MILLIS = "trigger_at_millis"
 
         @Volatile
         private var prePrayerPlayer: MediaPlayer? = null
@@ -45,6 +51,10 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         private var lastPrePrayerPrayerName: String = ""
         @Volatile
         private var lastPrePrayerTime: Long = 0L
+        @Volatile
+        private var previousPreAlarmVolume: Int? = null
+        @Volatile
+        private var prePrayerStartTime: Long = 0L
 
         fun stopPrePrayerVoice() {
             try {
@@ -71,6 +81,16 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 } catch (_: Exception) {}
             }
             prePrayerVolumeReceiver = null
+
+            try {
+                val prevVol = previousPreAlarmVolume
+                previousPreAlarmVolume = null
+                if (prevVol != null) {
+                    val am = prePrayerAppContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am?.setStreamVolume(AudioManager.STREAM_ALARM, prevVol, 0)
+                }
+            } catch (_: Exception) {}
+
             prePrayerAppContext = null
         }
     }
@@ -91,6 +111,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             }
         } catch (_: Exception) { null }
 
+        var shouldReleaseWakeLockInFinally = true
         try {
             when (action) {
                 ACTION_PRAYER_ALARM -> {
@@ -114,22 +135,6 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                         volume = volume,
                         isAlarmMode = isAlarmMode
                     )
-
-                    if (isAlarmMode) {
-                        try {
-                            val alarmActivityIntent = Intent(appContext, AdhanAlarmActivity::class.java).apply {
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                                putExtra(AdhanForegroundService.EXTRA_PRAYER_NAME, prayerName)
-                                putExtra(AdhanForegroundService.EXTRA_TITLE, title)
-                                putExtra(AdhanForegroundService.EXTRA_MUADHIN, muadhin)
-                            }
-                            appContext.startActivity(alarmActivityIntent)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Could not start AdhanAlarmActivity from receiver: $e")
-                        }
-                    }
                 }
 
                 ACTION_PRE_PRAYER_ALARM -> {
@@ -143,20 +148,79 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 }
 
                 ACTION_UPDATE_NOTIFICATION -> {
+                    if (AdhanForegroundService.isPlaying) {
+                        Log.i(TAG, "Adhan is actively playing; skipping persistent notification update.")
+                        return
+                    }
                     val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: ""
+                    val alarmTrigger = intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, 0L)
+                    val minAfterMillis = maxOf(System.currentTimeMillis(), alarmTrigger)
                     Log.i(TAG, "Notification transition alarm fired for prayer: $prayerName")
+                    // Immediately refresh persistent notification natively so next prayer & countdown update even if Flutter is in background
+                    AdhanForegroundService.refreshPersistentNotificationToNextPrayer(appContext, minAfterMillis)
                     // Notify Flutter if alive
-                    AdhanPlugin.notifyPersistentNotificationUpdate(prayerName)
+                    AdhanPlugin.notifyPersistentNotificationUpdate(prayerName, minAfterMillis)
+                }
+
+                ACTION_STOP_PERSISTENT -> {
+                    Log.i(TAG, "Stop persistent notification action clicked.")
+                    val prefs = appContext.getSharedPreferences(AdhanForegroundService.PREFS_NAME, Context.MODE_PRIVATE)
+                    prefs.edit()
+                        .putBoolean(AdhanForegroundService.KEY_PERSISTENT_ENABLED, false)
+                        .putBoolean("persistent_stopped_by_user_natively", true)
+                        .apply()
+                    val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+                    nm?.cancel(AdhanForegroundService.NOTIFICATION_ID)
+                    AdhanPlugin.notifyPersistentNotificationStopped()
+                }
+
+                ACTION_RESTORE_PERSISTENT -> {
+                    val prefs = appContext.getSharedPreferences(AdhanForegroundService.PREFS_NAME, Context.MODE_PRIVATE)
+                    val isPersistentEnabled = prefs.getBoolean(AdhanForegroundService.KEY_PERSISTENT_ENABLED, true)
+                    if (!isPersistentEnabled && !AdhanForegroundService.isPlaying) {
+                        return
+                    }
+                    Log.i(TAG, "Persistent notification dismissed by user. Restoring immediately.")
+                    val pendingResult = goAsync()
+                    shouldReleaseWakeLockInFinally = false
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        try {
+                            val stillEnabled = prefs.getBoolean(AdhanForegroundService.KEY_PERSISTENT_ENABLED, true)
+                            if (AdhanForegroundService.isPlaying) {
+                                AdhanForegroundService.repostActiveNotification(appContext)
+                            } else if (stillEnabled) {
+                                AdhanForegroundService.restorePersistentNotification(appContext)
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error restoring persistent notification: $e")
+                        } finally {
+                            try {
+                                if (wakeLock?.isHeld == true) {
+                                    wakeLock.release()
+                                }
+                            } catch (_: Exception) {}
+                            try {
+                                pendingResult.finish()
+                            } catch (_: Exception) {}
+                        }
+                    }, 250L)
+                }
+
+                ACTION_STOP_ADHAN -> {
+                    Log.i(TAG, "Stop adhan broadcast action clicked.")
+                    AdhanVolumeManager.stopAdhan(appContext)
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error in AdhanAlarmReceiver.onReceive: $e")
         } finally {
-            try {
-                if (wakeLock?.isHeld == true) {
-                    wakeLock.release()
-                }
-            } catch (_: Exception) {}
+            if (shouldReleaseWakeLockInFinally) {
+                try {
+                    if (wakeLock?.isHeld == true) {
+                        wakeLock.release()
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -212,6 +276,14 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             prePrayerAfd = afd
             prePrayerAppContext = context.applicationContext
 
+            try {
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (audioManager != null && previousPreAlarmVolume == null) {
+                    previousPreAlarmVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+                }
+            } catch (_: Exception) {}
+            val playerVol = AdhanVolumeManager.applyAlarmStreamTarget(context, volume)
+
             val player = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -222,8 +294,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
 
-                val vol = volume.toFloat().coerceIn(0.1f, 1.0f)
-                setVolume(vol, vol)
+                setVolume(playerVol, playerVol)
 
                 setOnCompletionListener {
                     stopPrePrayerVoice()
@@ -236,19 +307,28 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 start()
             }
             prePrayerPlayer = player
+            prePrayerStartTime = System.currentTimeMillis()
 
             // Register volume receiver to stop pre-prayer if volume button is pressed
             try {
-                val startTime = System.currentTimeMillis()
                 val receiver = object : BroadcastReceiver() {
                     override fun onReceive(c: Context?, i: Intent?) {
-                        if (i?.action != "android.media.VOLUME_CHANGED_ACTION") return
-                        val currentTime = System.currentTimeMillis()
-                        if (currentTime - startTime < 500L) return
+                        val action = i?.action
+                        if (action != "android.media.VOLUME_CHANGED_ACTION") return
 
-                        val currVol = i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
+                        val currentTime = System.currentTimeMillis()
+                        if (prePrayerStartTime > 0L && currentTime - prePrayerStartTime < 2000L) return
+
+                        val streamType = i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                        if (streamType != AudioManager.STREAM_ALARM &&
+                            streamType != AudioManager.STREAM_MUSIC &&
+                            streamType != AudioManager.STREAM_RING) {
+                            return
+                        }
+
+                        val newVol = i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
                         val prevVol = i.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
-                        if (currVol == prevVol && currVol != -1) return
+                        if (newVol < 0 || prevVol < 0 || newVol == prevVol) return
 
                         stopPrePrayerVoice()
                     }

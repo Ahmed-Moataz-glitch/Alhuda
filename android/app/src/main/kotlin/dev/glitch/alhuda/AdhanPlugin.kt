@@ -62,7 +62,7 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             }
         }
 
-        fun notifyPersistentNotificationUpdate(prayerName: String) {
+        fun notifyPersistentNotificationUpdate(prayerName: String, minAfterMillis: Long = 0L) {
             val handler = Handler(Looper.getMainLooper())
             handler.post {
                 synchronized(channels) {
@@ -72,7 +72,33 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         val ch = ref.get()
                         if (ch != null) {
                             try {
-                                ch.invokeMethod("onPersistentNotificationUpdate", prayerName)
+                                ch.invokeMethod(
+                                    "onPersistentNotificationUpdate",
+                                    mapOf(
+                                        "prayerName" to prayerName,
+                                        "minAfterMillis" to minAfterMillis
+                                    )
+                                )
+                            } catch (_: Exception) {}
+                        } else {
+                            iterator.remove()
+                        }
+                    }
+                }
+            }
+        }
+
+        fun notifyPersistentNotificationStopped() {
+            val handler = Handler(Looper.getMainLooper())
+            handler.post {
+                synchronized(channels) {
+                    val iterator = channels.iterator()
+                    while (iterator.hasNext()) {
+                        val ref = iterator.next()
+                        val ch = ref.get()
+                        if (ch != null) {
+                            try {
+                                ch.invokeMethod("onPersistentNotificationStopped", null)
                             } catch (_: Exception) {}
                         } else {
                             iterator.remove()
@@ -91,11 +117,17 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         applicationContext = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
         channel?.setMethodCallHandler(this)
-        channel?.let { registerChannel(it) }
+        channel?.let {
+            registerChannel(it)
+            AdhanVolumeManager.registerChannel(it)
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        channel?.let { unregisterChannel(it) }
+        channel?.let {
+            unregisterChannel(it)
+            AdhanVolumeManager.unregisterChannel(it)
+        }
         channel?.setMethodCallHandler(null)
         channel = null
         context = null
@@ -139,6 +171,16 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 result.success(true)
             }
 
+            "pauseAdhan" -> {
+                AdhanVolumeManager.pauseAdhan()
+                result.success(true)
+            }
+
+            "resumeAdhan" -> {
+                AdhanVolumeManager.resumeAdhan()
+                result.success(true)
+            }
+
             "startAdhanMonitoring" -> {
                 if (ctx != null) {
                     AdhanVolumeManager.startAdhanMonitoring(ctx)
@@ -158,6 +200,10 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 result.success(isPlaying)
             }
 
+            "isNativeForegroundPlaying" -> {
+                result.success(AdhanForegroundService.isPlaying)
+            }
+
             "getCurrentAdhanPrayerName" -> {
                 result.success(AdhanForegroundService.currentPrayerName)
             }
@@ -166,17 +212,48 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val enabled = call.argument<Boolean>("enabled") ?: true
                 if (ctx != null) {
                     val prefs = ctx.getSharedPreferences("dev.glitch.alhuda.alarm_prefs", Context.MODE_PRIVATE)
-                    prefs.edit().putBoolean("is_persistent_notification_enabled", enabled).apply()
+                    prefs.edit()
+                        .putBoolean("is_persistent_notification_enabled", enabled)
+                        .putBoolean("persistent_stopped_by_user_natively", false)
+                        .apply()
                 }
                 result.success(true)
+            }
+
+            "consumeNativePersistentStopped" -> {
+                if (ctx != null) {
+                    val prefs = ctx.getSharedPreferences("dev.glitch.alhuda.alarm_prefs", Context.MODE_PRIVATE)
+                    val stopped = prefs.getBoolean("persistent_stopped_by_user_natively", false)
+                    if (stopped) {
+                        prefs.edit().putBoolean("persistent_stopped_by_user_natively", false).apply()
+                    }
+                    result.success(stopped)
+                } else {
+                    result.success(false)
+                }
             }
 
             "setAdhanVolume" -> {
                 val volume = call.argument<Double>("volume") ?: 1.0
                 if (ctx != null) {
-                    AdhanVolumeManager.setAdhanVolume(ctx, volume)
+                    val playerVol = if (AdhanForegroundService.isPlaying) {
+                        AdhanForegroundService.updateLiveVolume(ctx, volume)
+                    } else {
+                        AdhanVolumeManager.setAdhanVolume(ctx, volume)
+                    }
+                    result.success(playerVol)
+                } else {
+                    result.success(volume.coerceIn(0.1, 1.0))
                 }
-                result.success(true)
+            }
+
+            "updateLiveAdhanVolume" -> {
+                val volume = call.argument<Double>("volume") ?: 1.0
+                if (ctx != null && AdhanForegroundService.isPlaying) {
+                    result.success(AdhanForegroundService.updateLiveVolume(ctx, volume))
+                } else {
+                    result.success(volume.coerceIn(0.1, 1.0))
+                }
             }
 
             "restoreAlarmVolume" -> {
@@ -250,7 +327,10 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 try {
                     if (ctx != null) {
                         val alarms = call.argument<List<Map<String, Any>>>("alarms") ?: emptyList()
-                        AdhanAlarmScheduler.scheduleAlarms(ctx, alarms)
+                        val scheduleTable = call.argument<String>("scheduleTable")
+                        val hijriDate = call.argument<String>("hijriDate")
+                        val dailySchedules = call.argument<List<Map<String, Any>>>("dailySchedules")
+                        AdhanAlarmScheduler.scheduleAlarms(ctx, alarms, scheduleTable, hijriDate, dailySchedules)
                         result.success(true)
                     } else {
                         result.error("NO_CONTEXT", "Context is null", null)
@@ -343,6 +423,47 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
             "stopPrePrayerVoice" -> {
                 AdhanAlarmReceiver.stopPrePrayerVoice()
+                result.success(true)
+            }
+
+            "showPersistentPrayerNotification" -> {
+                if (ctx != null) {
+                    val prayerName = call.argument<String>("prayerName") ?: ""
+                    val prayerTimeMillis = call.argument<Number>("prayerTimeMillis")?.toLong()
+                        ?: System.currentTimeMillis()
+                    val isNegativeCounter = call.argument<Boolean>("isNegativeCounter") ?: false
+                    val hijriDate = call.argument<String>("hijriDate") ?: ""
+                    val expandedSchedule = call.argument<String>("expandedSchedule")
+                    val progressPercent = call.argument<Number>("progressPercent")?.toInt() ?: 0
+                    val showProgressBar = call.argument<Boolean>("showProgressBar") ?: false
+
+                    val shown = AdhanForegroundService.showPersistentPrayerNotification(
+                        context = ctx,
+                        prayerName = prayerName,
+                        prayerTimeMillis = prayerTimeMillis,
+                        isNegativeCounter = isNegativeCounter,
+                        hijriDate = hijriDate,
+                        expandedSchedule = expandedSchedule,
+                        progressPercent = progressPercent,
+                        showProgressBar = showProgressBar
+                    )
+                    result.success(shown)
+                } else {
+                    result.success(false)
+                }
+            }
+
+            "cancelPersistentPrayerNotification" -> {
+                if (ctx != null) {
+                    AdhanForegroundService.cancelPersistentNotification(ctx)
+                }
+                result.success(true)
+            }
+
+            "refreshPersistentPrayerNotification" -> {
+                if (ctx != null) {
+                    AdhanForegroundService.refreshPersistentNotificationToNextPrayer(ctx)
+                }
                 result.success(true)
             }
 

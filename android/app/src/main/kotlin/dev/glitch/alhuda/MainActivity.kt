@@ -5,16 +5,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.database.ContentObserver
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.media.AudioManager
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
-import android.provider.Settings
 import android.view.KeyEvent
 import androidx.annotation.NonNull
 import io.flutter.embedding.android.FlutterActivity
@@ -74,13 +70,61 @@ object AdhanVolumeManager {
         }
     }
 
-    fun setAdhanVolume(context: Context, volumePercent: Double) {
-        // Volume scaling is handled directly by MediaPlayer.setVolume and Flutter AudioPlayer.
-        // We intentionally do not alter the system-wide STREAM_ALARM to avoid triggering spurious volume broadcasts.
+    fun applyAlarmStreamTarget(
+        context: Context,
+        volumePercent: Double,
+        onBeforeSystemChange: (() -> Unit)? = null
+    ): Float {
+        val clamped = volumePercent.coerceIn(0.1, 1.0)
+        try {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return clamped.toFloat()
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            if (maxVol <= 0) return clamped.toFloat()
+
+            val targetStep = kotlin.math.ceil(maxVol * clamped).toInt().coerceIn(1, maxVol)
+            val currentStep = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            if (currentStep != targetStep) {
+                lastInternalVolumeChangeTime = System.currentTimeMillis()
+                internalTargetAlarmVolume = targetStep
+                onBeforeSystemChange?.invoke()
+                try {
+                    audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetStep, 0)
+                } catch (_: Exception) {}
+            }
+
+            val actualStep = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            val actualStreamRatio = actualStep.toDouble() / maxVol.toDouble()
+            return if (actualStreamRatio > 0.0) {
+                (clamped / actualStreamRatio).toFloat().coerceIn(0.1f, 1.0f)
+            } else {
+                clamped.toFloat()
+            }
+        } catch (_: Exception) {
+            return clamped.toFloat()
+        }
+    }
+
+    fun setAdhanVolume(context: Context, volumePercent: Double): Double {
+        try {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (audioManager != null && previousAlarmVolume == null) {
+                previousAlarmVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            }
+        } catch (_: Exception) {}
+        return applyAlarmStreamTarget(context, volumePercent).toDouble()
     }
 
     fun restoreAlarmVolume(context: Context?) {
-        // No-op since global STREAM_ALARM is not altered.
+        try {
+            val prev = previousAlarmVolume ?: return
+            previousAlarmVolume = null
+            internalTargetAlarmVolume = -1
+            val ctx = context?.applicationContext ?: appContext ?: return
+            val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            lastInternalVolumeChangeTime = System.currentTimeMillis()
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, prev, 0)
+        } catch (_: Exception) {}
     }
 
     fun startAdhanMonitoring(context: Context) {
@@ -101,6 +145,7 @@ object AdhanVolumeManager {
         val ctx = context?.applicationContext ?: appContext
         isAdhanPlaying = false
         unregisterVolumeReceiver(ctx)
+        restoreAlarmVolume(ctx)
 
         if (ctx != null) {
             AdhanForegroundService.stopAdhan(ctx)
@@ -140,19 +185,27 @@ object AdhanVolumeManager {
         try {
             volumeReceiver = object : BroadcastReceiver() {
                 override fun onReceive(c: Context?, intent: Intent?) {
-                    if (intent?.action != "android.media.VOLUME_CHANGED_ACTION") return
+                    val action = intent?.action
+                    if (action != "android.media.VOLUME_CHANGED_ACTION") return
                     val ctx = c ?: context
                     if (!isAdhanActive(ctx)) return
 
                     val now = System.currentTimeMillis()
-                    // 500ms initial guard to ignore initial broadcast at registration
-                    if (playbackStartTime > 0L && now - playbackStartTime < 500L) return
+                    // 3000ms initial guard to ignore audio initialization / focus routing broadcasts
+                    if (playbackStartTime > 0L && now - playbackStartTime < 3000L) return
+                    // 1500ms guard after internal alarm volume adjustment
+                    if (lastInternalVolumeChangeTime > 0L && now - lastInternalVolumeChangeTime < 1500L) return
 
-                    val currVol = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
+                    val streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                    if (streamType != AudioManager.STREAM_ALARM &&
+                        streamType != AudioManager.STREAM_MUSIC &&
+                        streamType != AudioManager.STREAM_RING) {
+                        return
+                    }
+
+                    val newVol = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
                     val prevVol = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
-
-                    // Ignore if volume didn't actually change
-                    if (currVol == prevVol && currVol != -1) return
+                    if (newVol < 0 || prevVol < 0 || newVol == prevVol) return
 
                     // User pressed hardware volume button while phone is locked or in background
                     stopAdhan(ctx)
@@ -239,12 +292,29 @@ object AdhanVolumeManager {
 
 class MainActivity : FlutterActivity() {
     private val SENSOR_CHANNEL = "com.example.alhuda/sensors"
-    private val ADHAN_CHANNEL = "com.example.alhuda/adhan"
-    private var adhanMethodChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
+        handleStopPersistentIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleStopPersistentIntent(intent)
+    }
+
+    private fun handleStopPersistentIntent(intent: Intent?) {
+        if (intent?.getStringExtra("action") == "stop_persistent") {
+            val prefs = getSharedPreferences("dev.glitch.alhuda.alarm_prefs", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putBoolean("is_persistent_notification_enabled", false)
+                .putBoolean("persistent_stopped_by_user_natively", true)
+                .apply()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(AdhanForegroundService.NOTIFICATION_ID)
+            AdhanPlugin.notifyPersistentNotificationStopped()
+        }
     }
 
     override fun onResume() {
@@ -271,193 +341,12 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // Adhan Channel for Volume & Controls
-        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ADHAN_CHANNEL)
-        adhanMethodChannel = channel
-        AdhanVolumeManager.registerChannel(channel)
-        AdhanPlugin.registerChannel(channel)
-
-        channel.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "startAdhanService" -> {
-                    val prayerName = call.argument<String>("prayerName") ?: "الصلاة"
-                    val soundId = call.argument<String>("soundId") ?: "qatami"
-                    val rawRes = call.argument<String>("rawRes")
-                    val title = call.argument<String>("title")
-                    val muadhin = call.argument<String>("muadhin")
-                    val volume = call.argument<Double>("volume") ?: 1.0
-                    val isAlarmMode = call.argument<Boolean>("isAlarmMode") ?: true
-                    AdhanForegroundService.startAdhan(
-                        context = applicationContext,
-                        prayerName = prayerName,
-                        soundId = soundId,
-                        rawRes = rawRes,
-                        title = title,
-                        muadhin = muadhin,
-                        volume = volume,
-                        isAlarmMode = isAlarmMode
-                    )
-                    result.success(true)
-                }
-                "startAdhanMonitoring" -> {
-                    AdhanVolumeManager.startAdhanMonitoring(applicationContext)
-                    result.success(true)
-                }
-                "stopAdhanMonitoring" -> {
-                    AdhanVolumeManager.stopAdhanMonitoring(applicationContext)
-                    result.success(true)
-                }
-                "stopAdhan" -> {
-                    AdhanForegroundService.stopAdhan(applicationContext)
-                    AdhanVolumeManager.stopAdhan(applicationContext, fromFlutter = true)
-                    result.success(true)
-                }
-                "pauseAdhan" -> {
-                    AdhanVolumeManager.pauseAdhan()
-                    result.success(true)
-                }
-                "resumeAdhan" -> {
-                    AdhanVolumeManager.resumeAdhan()
-                    result.success(true)
-                }
-                "isAdhanPlaying" -> {
-                    result.success(AdhanForegroundService.isPlaying || AdhanVolumeManager.isAdhanActive(applicationContext))
-                }
-                "setAdhanVolume" -> {
-                    val volume = (call.argument<Double>("volume") ?: 1.0)
-                    AdhanVolumeManager.setAdhanVolume(applicationContext, volume)
-                    result.success(true)
-                }
-                "restoreAlarmVolume" -> {
-                    AdhanVolumeManager.restoreAlarmVolume(applicationContext)
-                    result.success(true)
-                }
-                "isIgnoringBatteryOptimizations" -> {
-                    try {
-                        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                        val isIgnoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            powerManager?.isIgnoringBatteryOptimizations(packageName) ?: true
-                        } else {
-                            true
-                        }
-                        result.success(isIgnoring)
-                    } catch (_: Exception) {
-                        result.success(true)
-                    }
-                }
-                "requestIgnoreBatteryOptimizations" -> {
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                            val isIgnoring = powerManager?.isIgnoringBatteryOptimizations(packageName) ?: false
-                            if (!isIgnoring) {
-                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = Uri.parse("package:$packageName")
-                                }
-                                startActivity(intent)
-                            }
-                            result.success(true)
-                        } else {
-                            result.success(true)
-                        }
-                    } catch (_: Exception) {
-                        try {
-                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                            startActivity(intent)
-                            result.success(true)
-                        } catch (_: Exception) {
-                            result.success(false)
-                        }
-                    }
-                }
-                "openAppSettings" -> {
-                    try {
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.parse("package:$packageName")
-                        }
-                        startActivity(intent)
-                        result.success(true)
-                    } catch (_: Exception) {
-                        result.success(false)
-                    }
-                }
-                "scheduleNativeAlarms" -> {
-                    try {
-                        val alarms = call.argument<List<Map<String, Any>>>("alarms") ?: emptyList()
-                        AdhanAlarmScheduler.scheduleAlarms(applicationContext, alarms)
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.error("ALARM_ERROR", e.message, null)
-                    }
-                }
-                "cancelNativeAlarms" -> {
-                    try {
-                        AdhanAlarmScheduler.cancelAllAlarms(applicationContext)
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.error("ALARM_ERROR", e.message, null)
-                    }
-                }
-                "scheduleNativeTestAlarm" -> {
-                    try {
-                        val delaySeconds = call.argument<Int>("delaySeconds") ?: 10
-                        val prayerName = call.argument<String>("prayerName") ?: "الظهر"
-                        val soundId = call.argument<String>("soundId") ?: "qatami"
-                        val rawRes = call.argument<String>("rawRes")
-                        val title = call.argument<String>("title")
-                        val muadhin = call.argument<String>("muadhin")
-                        val volume = call.argument<Double>("volume") ?: 1.0
-                        val isAlarmMode = call.argument<Boolean>("isAlarmMode") ?: true
-                        val res = AdhanAlarmScheduler.scheduleTestAlarm(
-                            context = applicationContext,
-                            delaySeconds = delaySeconds,
-                            prayerName = prayerName,
-                            soundId = soundId,
-                            rawRes = rawRes,
-                            title = title,
-                            muadhin = muadhin,
-                            volume = volume,
-                            isAlarmMode = isAlarmMode
-                        )
-                        result.success(res)
-                    } catch (e: Exception) {
-                        result.error("TEST_ALARM_ERROR", e.message, null)
-                    }
-                }
-                "scheduleNativeTestPrePrayerAlarm" -> {
-                    try {
-                        val delaySeconds = call.argument<Int>("delaySeconds") ?: 10
-                        val prayerName = call.argument<String>("prayerName") ?: "الظهر"
-                        val rawRes = call.argument<String>("rawRes")
-                        val volume = call.argument<Double>("volume") ?: 1.0
-                        val res = AdhanAlarmScheduler.scheduleTestPrePrayerAlarm(
-                            context = applicationContext,
-                            delaySeconds = delaySeconds,
-                            prayerName = prayerName,
-                            rawRes = rawRes,
-                            volume = volume
-                        )
-                        result.success(res)
-                    } catch (e: Exception) {
-                        result.error("TEST_PRE_ERROR", e.message, null)
-                    }
-                }
-                "saveNativeScheduleData" -> {
-                    try {
-                        val data = call.argument<String>("scheduleData") ?: ""
-                        AdhanAlarmScheduler.saveScheduleData(applicationContext, data)
-                        result.success(true)
-                    } catch (e: Exception) {
-                        result.error("SAVE_ERROR", e.message, null)
-                    }
-                }
-                "stopPrePrayerVoice" -> {
-                    AdhanAlarmReceiver.stopPrePrayerVoice()
-                    result.success(true)
-                }
-                else -> result.notImplemented()
+        // Register unified AdhanPlugin (handles all com.example.alhuda/adhan methods)
+        try {
+            if (!flutterEngine.plugins.has(AdhanPlugin::class.java)) {
+                flutterEngine.plugins.add(AdhanPlugin())
             }
-        }
+        } catch (_: Exception) {}
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -466,9 +355,8 @@ class MainActivity : FlutterActivity() {
             if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
                 keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
                 keyCode == KeyEvent.KEYCODE_VOLUME_MUTE) {
-                // Only silence if the native foreground Adhan alarm service is actively playing
-                // Never intercept volume keys when the user is simply previewing audio in the app!
-                if (AdhanForegroundService.isPlaying) {
+                // Only silence if an active Adhan alarm is playing (never during in-app preview)
+                if (AdhanForegroundService.isPlaying || AdhanVolumeManager.isAdhanPlaying) {
                     stopAdhanLocally()
                     return true
                 }
@@ -481,7 +369,7 @@ class MainActivity : FlutterActivity() {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
             keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             keyCode == KeyEvent.KEYCODE_VOLUME_MUTE) {
-            if (AdhanForegroundService.isPlaying) {
+            if (AdhanForegroundService.isPlaying || AdhanVolumeManager.isAdhanPlaying) {
                 stopAdhanLocally()
                 return true
             }
@@ -493,14 +381,5 @@ class MainActivity : FlutterActivity() {
         AdhanForegroundService.stopAdhan(applicationContext)
         AdhanVolumeManager.stopAdhan(applicationContext)
         AdhanAlarmReceiver.stopPrePrayerVoice()
-    }
-
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        adhanMethodChannel?.let {
-            AdhanVolumeManager.unregisterChannel(it)
-            AdhanPlugin.unregisterChannel(it)
-        }
-        adhanMethodChannel = null
-        super.cleanUpFlutterEngine(flutterEngine)
     }
 }

@@ -1,5 +1,6 @@
 package dev.glitch.alhuda
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,18 +10,27 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
+import java.lang.ref.WeakReference
 
 class AdhanForegroundService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "adhan_alarm_high_priority_v1"
+        const val PERSISTENT_CHANNEL_ID = "alhuda_persistent_prayer_channel_v1"
+        const val ACTIVE_ADHAN_CHANNEL_ID = "adhan_active_alarm_channel_v1"
         const val NOTIFICATION_ID = 8888
 
         const val ACTION_START_ADHAN = "dev.glitch.alhuda.ACTION_START_ADHAN"
@@ -34,6 +44,10 @@ class AdhanForegroundService : Service() {
         const val EXTRA_MUADHIN = "muadhin"
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_IS_ALARM_MODE = "is_alarm_mode"
+
+        const val PREFS_NAME = "dev.glitch.alhuda.alarm_prefs"
+        const val KEY_PERSISTENT_ENABLED = "is_persistent_notification_enabled"
+        const val KEY_LAST_PERSISTENT_JSON = "last_persistent_notif_json"
 
         @Volatile
         var isPlaying: Boolean = false
@@ -51,6 +65,23 @@ class AdhanForegroundService : Service() {
         var currentTitle: String = ""
             private set
 
+        @Volatile
+        var lastStartTimeMillis: Long = 0L
+            private set
+
+        @Volatile
+        private var activeServiceInstance: WeakReference<AdhanForegroundService>? = null
+
+        fun updateLiveVolume(context: Context, volumePercent: Double): Double {
+            if (!isPlaying) return volumePercent.coerceIn(0.1, 1.0)
+            val service = activeServiceInstance?.get() ?: return volumePercent.coerceIn(0.1, 1.0)
+            val playerVol = service.applyAlarmStreamVolume(volumePercent)
+            try {
+                service.mediaPlayer?.setVolume(playerVol, playerVol)
+            } catch (_: Exception) {}
+            return playerVol.toDouble()
+        }
+
         fun startAdhan(
             context: Context,
             prayerName: String,
@@ -61,6 +92,9 @@ class AdhanForegroundService : Service() {
             volume: Double = 1.0,
             isAlarmMode: Boolean = true
         ) {
+            if (isPlaying && currentPrayerName == prayerName && (System.currentTimeMillis() - lastStartTimeMillis) < 10_000L) {
+                return
+            }
             val intent = Intent(context, AdhanForegroundService::class.java).apply {
                 action = ACTION_START_ADHAN
                 putExtra(EXTRA_PRAYER_NAME, prayerName)
@@ -92,14 +126,429 @@ class AdhanForegroundService : Service() {
                 context.startService(intent)
             } catch (_: Exception) {}
         }
+
+        private fun ensurePersistentChannel(nm: NotificationManager) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (nm.getNotificationChannel(PERSISTENT_CHANNEL_ID) == null) {
+                    val channel = NotificationChannel(
+                        PERSISTENT_CHANNEL_ID,
+                        "إشعار مواقيت الصلاة الدائم",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "عرض الصلاة القادمة والوقت المتبقي بشكل دائم في الإشعارات"
+                        setSound(null, null)
+                        enableVibration(false)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    }
+                    nm.createNotificationChannel(channel)
+                }
+            }
+        }
+
+        private fun createOpenAppPendingIntent(appContext: Context): PendingIntent? {
+            val openIntent = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            } ?: return null
+            return PendingIntent.getActivity(
+                appContext,
+                2,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun createStopPersistentPendingIntent(appContext: Context): PendingIntent {
+            val stopPersistentIntent = Intent(appContext, AdhanAlarmReceiver::class.java).apply {
+                action = AdhanAlarmReceiver.ACTION_STOP_PERSISTENT
+            }
+            return PendingIntent.getBroadcast(
+                appContext,
+                3,
+                stopPersistentIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun createRestorePersistentPendingIntent(appContext: Context): PendingIntent {
+            val restoreIntent = Intent(appContext, AdhanAlarmReceiver::class.java).apply {
+                action = AdhanAlarmReceiver.ACTION_RESTORE_PERSISTENT
+            }
+            return PendingIntent.getBroadcast(
+                appContext,
+                4,
+                restoreIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun createStopAdhanBroadcastPendingIntent(appContext: Context): PendingIntent {
+            val stopIntent = Intent(appContext, AdhanAlarmReceiver::class.java).apply {
+                action = AdhanAlarmReceiver.ACTION_STOP_ADHAN
+            }
+            return PendingIntent.getBroadcast(
+                appContext,
+                5,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun applyPersistentFlags(notification: Notification): Notification {
+            notification.flags = notification.flags or
+                Notification.FLAG_NO_CLEAR or
+                Notification.FLAG_ONGOING_EVENT
+            return notification
+        }
+
+        fun buildActiveAdhanNotification(
+            context: Context,
+            prayerName: String
+        ): Notification {
+            val appContext = context.applicationContext
+            val (collapsedText, expandedBigText) = AdhanAlarmScheduler.buildPersistentBody(
+                appContext,
+                System.currentTimeMillis(),
+                prayerName
+            )
+
+            val stopIntent = Intent(appContext, AdhanForegroundService::class.java).apply {
+                action = ACTION_STOP_ADHAN
+            }
+            val stopPendingIntent = PendingIntent.getService(
+                appContext,
+                1,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val openPendingIntent = createOpenAppPendingIntent(appContext)
+            val restorePendingIntent = createRestorePersistentPendingIntent(appContext)
+
+            val notifTitle = if (prayerName.isNotEmpty() && prayerName != "الصلاة") {
+                "📢 حان الآن: صلاة $prayerName"
+            } else {
+                "📢 حان الآن موعد الصلاة"
+            }
+
+            val largeIconBitmap = try {
+                BitmapFactory.decodeResource(appContext.resources, R.mipmap.ic_launcher)
+            } catch (_: Exception) { null }
+
+            val builder = NotificationCompat.Builder(appContext, ACTIVE_ADHAN_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(notifTitle)
+                .setContentText(collapsedText)
+                .setSubText("حان وقت الأذان")
+                .setColor(Color.parseColor("#5D4037"))
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setDeleteIntent(restorePendingIntent)
+
+            if (largeIconBitmap != null) {
+                builder.setLargeIcon(largeIconBitmap)
+            }
+
+            if (openPendingIntent != null) {
+                builder.setContentIntent(openPendingIntent)
+                builder.addAction(0, "فتح التطبيق", openPendingIntent)
+            }
+            builder.addAction(0, "إيقاف الأذان", stopPendingIntent)
+
+            builder.setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(expandedBigText)
+                    .setBigContentTitle(notifTitle)
+                    .setSummaryText("حان وقت الأذان")
+            )
+
+            return applyPersistentFlags(builder.build())
+        }
+
+        fun repostActiveNotification(context: Context) {
+            if (!isPlaying) return
+            try {
+                val appContext = context.applicationContext
+                val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                val notification = buildActiveAdhanNotification(appContext, currentPrayerName)
+                nm.notify(NOTIFICATION_ID, notification)
+            } catch (e: Exception) {
+                Log.e("AdhanForegroundService", "Error reposting active adhan notification: $e")
+            }
+        }
+
+        private fun postPersistentNotification(
+            appContext: Context,
+            title: String,
+            subText: String,
+            collapsedText: String,
+            expandedBigText: String,
+            targetTimeMillis: Long,
+            enableChronometer: Boolean,
+            shouldCountDown: Boolean,
+            isNegativeCounter: Boolean,
+            progressPercent: Int = 0,
+            showProgressBar: Boolean = false
+        ): Boolean {
+            val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+            ensurePersistentChannel(nm)
+
+            val openPendingIntent = createOpenAppPendingIntent(appContext)
+            val restorePendingIntent = createRestorePersistentPendingIntent(appContext)
+
+            val largeIconBitmap = try {
+                BitmapFactory.decodeResource(appContext.resources, R.mipmap.ic_launcher)
+            } catch (_: Exception) { null }
+
+            val builder = NotificationCompat.Builder(appContext, PERSISTENT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(collapsedText)
+                .setSubText(subText)
+                .setColor(Color.parseColor("#5D4037"))
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(true)
+                .setWhen(targetTimeMillis)
+                .setDeleteIntent(restorePendingIntent)
+
+            if (enableChronometer) {
+                builder.setUsesChronometer(true)
+                builder.setChronometerCountDown(shouldCountDown)
+            }
+
+            if (showProgressBar) {
+                builder.setProgress(100, progressPercent.coerceIn(0, 100), false)
+            }
+
+            if (largeIconBitmap != null) {
+                builder.setLargeIcon(largeIconBitmap)
+            }
+
+            if (openPendingIntent != null) {
+                builder.setContentIntent(openPendingIntent)
+                builder.addAction(0, "فتح التطبيق", openPendingIntent)
+            }
+
+            if (isNegativeCounter) {
+                builder.addAction(0, "إيقاف الأذان", createStopAdhanBroadcastPendingIntent(appContext))
+            } else {
+                builder.addAction(0, "إيقاف الإشعار", createStopPersistentPendingIntent(appContext))
+            }
+
+            builder.setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(expandedBigText)
+                    .setBigContentTitle(title)
+                    .setSummaryText(subText)
+            )
+
+            val notification = applyPersistentFlags(builder.build())
+            nm.notify(NOTIFICATION_ID, notification)
+            return true
+        }
+
+        fun showPersistentPrayerNotification(
+            context: Context,
+            prayerName: String,
+            prayerTimeMillis: Long,
+            isNegativeCounter: Boolean,
+            hijriDate: String,
+            expandedSchedule: String? = null,
+            progressPercent: Int = 0,
+            showProgressBar: Boolean = false
+        ): Boolean {
+            return try {
+                val appContext = context.applicationContext
+                val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val isPersistentEnabled = prefs.getBoolean(KEY_PERSISTENT_ENABLED, true)
+                if (!isPersistentEnabled && !isNegativeCounter && !isPlaying) {
+                    cancelPersistentNotification(appContext)
+                    return true
+                }
+
+                // Cache latest parameters so restore works even before 7-day schedule is saved
+                try {
+                    val json = JSONObject().apply {
+                        put("prayerName", prayerName)
+                        put("prayerTimeMillis", prayerTimeMillis)
+                        put("isNegativeCounter", isNegativeCounter)
+                        put("hijriDate", hijriDate)
+                        put("expandedSchedule", expandedSchedule ?: "")
+                        put("progressPercent", progressPercent)
+                        put("showProgressBar", showProgressBar)
+                    }
+                    prefs.edit().putString(KEY_LAST_PERSISTENT_JSON, json.toString()).apply()
+                } catch (_: Exception) {}
+
+                val formattedTime = AdhanAlarmScheduler.formatPrayerTime(prayerTimeMillis)
+                val title = when {
+                    isNegativeCounter -> "📢 حان الآن: صلاة $prayerName ($formattedTime)"
+                    prayerName == "الشروق" -> "🌅 موعد الشروق • $formattedTime"
+                    else -> "🕌 صلاة $prayerName • $formattedTime"
+                }
+                val subText = when {
+                    isNegativeCounter -> "حان وقت الصلاة"
+                    prayerName == "الشروق" -> "موعد الشروق"
+                    else -> "الصلاة القادمة"
+                }
+                val body = if (hijriDate.isNotEmpty()) {
+                    "📅 $hijriDate"
+                } else {
+                    "تطبيق الهُدى - مواقيت الصلاة"
+                }
+                val bigText = if (!expandedSchedule.isNullOrEmpty()) {
+                    "$body\n\n$expandedSchedule"
+                } else {
+                    body
+                }
+
+                val nowMillis = System.currentTimeMillis()
+                val isPast = nowMillis > prayerTimeMillis
+                val shouldCountDown = !isNegativeCounter && !isPast
+                val enableChronometer = isNegativeCounter || !isPast
+
+                postPersistentNotification(
+                    appContext = appContext,
+                    title = title,
+                    subText = subText,
+                    collapsedText = body,
+                    expandedBigText = bigText,
+                    targetTimeMillis = prayerTimeMillis,
+                    enableChronometer = enableChronometer,
+                    shouldCountDown = shouldCountDown,
+                    isNegativeCounter = isNegativeCounter,
+                    progressPercent = progressPercent,
+                    showProgressBar = showProgressBar
+                )
+            } catch (e: Exception) {
+                Log.e("AdhanForegroundService", "Error showing persistent prayer notification: $e")
+                false
+            }
+        }
+
+        fun cancelPersistentNotification(context: Context) {
+            if (isPlaying) return
+            try {
+                val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(NOTIFICATION_ID)
+            } catch (_: Exception) {}
+        }
+
+        fun restorePersistentNotification(context: Context) {
+            val appContext = context.applicationContext
+            if (isPlaying) {
+                repostActiveNotification(appContext)
+                return
+            }
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val isPersistentEnabled = prefs.getBoolean(KEY_PERSISTENT_ENABLED, true)
+            if (!isPersistentEnabled) return
+
+            val nextPrayer = AdhanAlarmScheduler.getNextPrayer(appContext, System.currentTimeMillis())
+            if (nextPrayer != null) {
+                refreshPersistentNotificationToNextPrayer(appContext)
+                return
+            }
+
+            // Fallback to cached Dart notification parameters if 7-day schedule is not populated yet
+            val cachedJson = prefs.getString(KEY_LAST_PERSISTENT_JSON, null)
+            if (!cachedJson.isNullOrEmpty()) {
+                try {
+                    val obj = JSONObject(cachedJson)
+                    val shown = showPersistentPrayerNotification(
+                        context = appContext,
+                        prayerName = obj.optString("prayerName", ""),
+                        prayerTimeMillis = obj.optLong("prayerTimeMillis", System.currentTimeMillis()),
+                        isNegativeCounter = false,
+                        hijriDate = obj.optString("hijriDate", ""),
+                        expandedSchedule = obj.optString("expandedSchedule", "").ifEmpty { null },
+                        progressPercent = obj.optInt("progressPercent", 0),
+                        showProgressBar = obj.optBoolean("showProgressBar", false)
+                    )
+                    if (shown) return
+                } catch (_: Exception) {}
+            }
+
+            refreshPersistentNotificationToNextPrayer(appContext)
+        }
+
+        fun refreshPersistentNotificationToNextPrayer(
+            context: Context,
+            minAfterMillis: Long = System.currentTimeMillis()
+        ) {
+            try {
+                if (isPlaying) return
+                val appContext = context.applicationContext
+                val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val isPersistentEnabled = prefs.getBoolean(KEY_PERSISTENT_ENABLED, true)
+                if (!isPersistentEnabled) return
+
+                val nextPrayer = AdhanAlarmScheduler.getNextPrayer(appContext, minAfterMillis)
+
+                val title: String
+                val subText: String
+                val targetTime: Long
+                val countChronometer: Boolean
+
+                if (nextPrayer != null) {
+                    val pName = nextPrayer.prayerName
+                    val fTime = AdhanAlarmScheduler.formatPrayerTime(nextPrayer.triggerAtMillis)
+                    title = if (pName == "الشروق") {
+                        "🌅 موعد الشروق • $fTime"
+                    } else {
+                        "🕌 صلاة $pName • $fTime"
+                    }
+                    subText = if (pName == "الشروق") "موعد الشروق" else "الصلاة القادمة"
+                    targetTime = nextPrayer.triggerAtMillis
+                    countChronometer = true
+                } else {
+                    title = "🕌 مواقيت الصلاة"
+                    subText = "الصلاة القادمة"
+                    targetTime = System.currentTimeMillis()
+                    countChronometer = false
+                }
+
+                val (collapsedText, expandedBigText) = AdhanAlarmScheduler.buildPersistentBody(
+                    appContext,
+                    minAfterMillis,
+                    nextPrayer?.prayerName
+                )
+
+                postPersistentNotification(
+                    appContext = appContext,
+                    title = title,
+                    subText = subText,
+                    collapsedText = collapsedText,
+                    expandedBigText = expandedBigText,
+                    targetTimeMillis = targetTime,
+                    enableChronometer = countChronometer,
+                    shouldCountDown = countChronometer,
+                    isNegativeCounter = false
+                )
+            } catch (e: Exception) {
+                Log.e("AdhanForegroundService", "Error refreshing persistent notification to next prayer: $e")
+            }
+        }
     }
 
     private var mediaPlayer: MediaPlayer? = null
     private var assetFileDescriptor: android.content.res.AssetFileDescriptor? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var screenWakeLock: PowerManager.WakeLock? = null
     private var volumeReceiver: BroadcastReceiver? = null
+    private var mediaSession: MediaSession? = null
+    private var audioFocusRequest: Any? = null
     private var playbackStartTime: Long = 0L
+    @Volatile
+    private var lastInternalVolumeChangeTime: Long = 0L
+    private var previousAlarmVolume: Int? = null
+    private var isStopped: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -145,7 +594,7 @@ class AdhanForegroundService : Service() {
         isAlarmMode: Boolean
     ) {
         // If this exact prayer is already actively playing and started recently, ignore duplicate trigger
-        if (isPlaying && currentPrayerName == prayerName && (System.currentTimeMillis() - playbackStartTime) < 60_000L) {
+        if (isPlaying && mediaPlayer?.isPlaying == true && currentPrayerName == prayerName && (System.currentTimeMillis() - playbackStartTime) < 10_000L) {
             return
         }
 
@@ -170,17 +619,22 @@ class AdhanForegroundService : Service() {
             nm?.cancel(7777)
             nm?.cancel(0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm?.deleteNotificationChannel("adhan_alarm_high_priority_v1")
                 nm?.deleteNotificationChannel("adhan_alarm_channel_v9")
+                nm?.deleteNotificationChannel("adhan_control_channel_v7")
             }
         } catch (_: Exception) {}
 
         isPlaying = true
+        isStopped = false
+        activeServiceInstance = WeakReference(this)
         currentPrayerName = prayerName
         currentMuadhin = muadhin ?: ""
         currentTitle = title ?: ""
         playbackStartTime = System.currentTimeMillis()
+        lastStartTimeMillis = playbackStartTime
 
-        // 1. Acquire CPU WakeLock safely so CPU never goes to sleep during Adhan
+        // 1. Acquire CPU WakeLock safely so CPU never goes to sleep during Adhan audio
         try {
             val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
             wakeLock = try {
@@ -192,105 +646,15 @@ class AdhanForegroundService : Service() {
                     acquire(10 * 60 * 1000L) // 10 minutes max
                 }
             } catch (_: Exception) { null }
-
-            // If in alarm mode, turn screen on immediately
-            if (isAlarmMode) {
-                @Suppress("DEPRECATION")
-                screenWakeLock = try {
-                    powerManager?.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
-                        "Alhuda:AdhanScreenWakeLock"
-                    )?.apply {
-                        setReferenceCounted(false)
-                        acquire(8000L) // 8 seconds to allow screen turn on and activity render
-                    }
-                } catch (_: Exception) { null }
-            }
         } catch (_: Exception) {}
 
-        // 2. Setup Notification Channel
+        // 2. Setup Persistent Notification Channel (Silent & Low Priority)
         createNotificationChannel()
 
-        // 3. Build High-Priority Alarm Notification
-        val stopIntent = Intent(this, AdhanForegroundService::class.java).apply {
-            action = ACTION_STOP_ADHAN
-        }
-        val stopPendingIntent = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        // 3. Build & show Persistent Adhan Notification (ID 8888) with non-dismissible flags & deleteIntent
+        val notification = buildActiveAdhanNotification(this, prayerName)
 
-        val openIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val openPendingIntent = if (openIntent != null) {
-            PendingIntent.getActivity(
-                this,
-                2,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        } else null
-
-        val fullScreenIntent = Intent(this, AdhanAlarmActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_PRAYER_NAME, prayerName)
-            putExtra(EXTRA_TITLE, title)
-            putExtra(EXTRA_MUADHIN, muadhin)
-        }
-        val fullScreenPendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            fullScreenIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notifTitle = if (prayerName.isNotEmpty() && prayerName != "الصلاة") {
-            "حان الآن موعد أذان $prayerName"
-        } else {
-            "حان الآن موعد أذان الصلاة"
-        }
-        val notifBody = if (!muadhin.isNullOrEmpty()) {
-            "حي على الصلاة .. حي على الفلاح ($muadhin)"
-        } else {
-            "حي على الصلاة .. حي على الفلاح"
-        }
-
-        val largeIconBitmap = try {
-            android.graphics.BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
-        } catch (_: Exception) { null }
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(notifTitle)
-            .setContentText(notifBody)
-            .setSubText("حان وقت الأذان")
-            .setColor(android.graphics.Color.parseColor("#5D4037"))
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .addAction(0, "إيقاف الأذان", stopPendingIntent)
-
-        if (largeIconBitmap != null) {
-            builder.setLargeIcon(largeIconBitmap)
-        }
-
-        if (openPendingIntent != null) {
-            builder.addAction(0, "فتح التطبيق", openPendingIntent)
-            builder.setContentIntent(openPendingIntent)
-        }
-
-        if (isAlarmMode) {
-            builder.setFullScreenIntent(fullScreenPendingIntent, true)
-        }
-
-        val notification = builder.build()
-
-        // 4. Start Foreground immediately
+        // 5. Start Foreground immediately using the Persistent Notification (ID 8888)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -305,7 +669,13 @@ class AdhanForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        // 5. Initialize Native MediaPlayer on ALARM stream
+        // 6. Apply alarm stream volume cleanly BEFORE registering volume receiver or starting playback
+        val playerVol = applyAlarmStreamVolume(volume)
+
+        // 7. Request Audio Focus so OS routes lock screen hardware keys to this alarm
+        requestAudioFocus()
+
+        // 8. Initialize Native MediaPlayer on ALARM stream
         try {
             val resourceId = getRawResourceId(rawRes, soundId)
             val afd = resources.openRawResourceFd(resourceId)
@@ -320,8 +690,7 @@ class AdhanForegroundService : Service() {
                 setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
 
-                val vol = volume.toFloat().coerceIn(0.1f, 1.0f)
-                setVolume(vol, vol)
+                setVolume(playerVol, playerVol)
 
                 setOnCompletionListener {
                     handleStop()
@@ -335,20 +704,116 @@ class AdhanForegroundService : Service() {
                 prepare()
                 start()
             }
+            playbackStartTime = System.currentTimeMillis()
+            lastStartTimeMillis = playbackStartTime
         } catch (e: Exception) {
             handleStop()
             stopSelf()
             return
         }
 
-        // 6. Register Hardware Volume Broadcast Receiver (silences adhan when volume buttons pressed)
-        registerVolumeReceiver()
+        // 9. Setup local MediaSession for lock screen media/headset controls (without setPlaybackToRemote)
+        setupMediaSession()
 
-        // 7. If isAlarmMode, launch AlarmActivity directly as well to ensure display
-        if (isAlarmMode) {
+        // 10. Register Hardware Volume Broadcast Receiver (silences adhan when volume buttons pressed)
+        registerVolumeReceiver()
+    }
+
+    private fun applyAlarmStreamVolume(volumePercent: Double): Float {
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (audioManager != null && previousAlarmVolume == null) {
+                previousAlarmVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            }
+        } catch (_: Exception) {}
+        return AdhanVolumeManager.applyAlarmStreamTarget(this, volumePercent) {
+            lastInternalVolumeChangeTime = System.currentTimeMillis()
+        }
+    }
+
+    private fun restoreAlarmStreamVolume() {
+        try {
+            val prev = previousAlarmVolume ?: return
+            previousAlarmVolume = null
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            lastInternalVolumeChangeTime = System.currentTimeMillis()
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, prev, 0)
+        } catch (_: Exception) {}
+    }
+
+    private fun setupMediaSession() {
+        if (mediaSession != null) return
+        try {
+            val session = MediaSession(applicationContext, "AlhudaAdhanSession")
+            mediaSession = session
+
+            val playbackState = PlaybackState.Builder()
+                .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1.0f)
+                .setActions(
+                    PlaybackState.ACTION_STOP or
+                    PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_PAUSE
+                )
+                .build()
+            session.setPlaybackState(playbackState)
+
+            session.setCallback(object : MediaSession.Callback() {
+                override fun onStop() {
+                    if (isPlaying) {
+                        Log.i("AdhanForegroundService", "MediaSession onStop received. Stopping Adhan.")
+                        handleStop()
+                        stopSelf()
+                    }
+                }
+
+                override fun onPause() {
+                    if (isPlaying) {
+                        Log.i("AdhanForegroundService", "MediaSession onPause received. Stopping Adhan.")
+                        handleStop()
+                        stopSelf()
+                    }
+                }
+
+                override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                    val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                    }
+                    if (keyEvent?.action == KeyEvent.ACTION_DOWN) {
+                        when (keyEvent.keyCode) {
+                            KeyEvent.KEYCODE_VOLUME_UP,
+                            KeyEvent.KEYCODE_VOLUME_DOWN,
+                            KeyEvent.KEYCODE_VOLUME_MUTE,
+                            KeyEvent.KEYCODE_HEADSETHOOK,
+                            KeyEvent.KEYCODE_MEDIA_STOP,
+                            KeyEvent.KEYCODE_MEDIA_PAUSE,
+                            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                                Log.i("AdhanForegroundService", "Media button key event (${keyEvent.keyCode}). Stopping Adhan.")
+                                handleStop()
+                                stopSelf()
+                                return true
+                            }
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonIntent)
+                }
+            })
+
+            session.isActive = true
+        } catch (e: Exception) {
+            Log.e("AdhanForegroundService", "Error setting up MediaSession: $e")
+        }
+    }
+
+    private fun releaseMediaSession() {
+        if (mediaSession != null) {
             try {
-                startActivity(fullScreenIntent)
+                mediaSession?.isActive = false
+                mediaSession?.release()
             } catch (_: Exception) {}
+            mediaSession = null
         }
     }
 
@@ -357,20 +822,33 @@ class AdhanForegroundService : Service() {
         try {
             volumeReceiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
-                    if (intent?.action != "android.media.VOLUME_CHANGED_ACTION") return
+                    val action = intent?.action
+                    if (action != "android.media.VOLUME_CHANGED_ACTION") return
+
                     val now = System.currentTimeMillis()
-                    // 500ms initial guard to ignore initial broadcast at registration
-                    if (playbackStartTime > 0L && now - playbackStartTime < 500L) {
+                    // 3000ms initial guard to ignore audio initialization / focus routing broadcasts
+                    if (playbackStartTime > 0L && now - playbackStartTime < 3000L) {
+                        return
+                    }
+                    // 1500ms guard after internal alarm volume adjustment
+                    if (lastInternalVolumeChangeTime > 0L && now - lastInternalVolumeChangeTime < 1500L) {
                         return
                     }
 
-                    val currVol = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
+                    if (!isPlaying) return
+
+                    val streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                    if (streamType != AudioManager.STREAM_ALARM &&
+                        streamType != AudioManager.STREAM_MUSIC &&
+                        streamType != AudioManager.STREAM_RING) {
+                        return
+                    }
+
+                    val newVol = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1)
                     val prevVol = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1)
+                    if (newVol < 0 || prevVol < 0 || newVol == prevVol) return
 
-                    // Ignore if volume didn't actually change
-                    if (currVol == prevVol && currVol != -1) return
-
-                    // Volume button pressed while Adhan is ringing -> Stop immediately!
+                    Log.i("AdhanForegroundService", "Hardware volume broadcast received (stream=$streamType, $prevVol -> $newVol). Stopping Adhan.")
                     handleStop()
                     stopSelf()
                 }
@@ -381,7 +859,9 @@ class AdhanForegroundService : Service() {
             } else {
                 registerReceiver(volumeReceiver, filter)
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.e("AdhanForegroundService", "Error registering volume broadcast receiver: $e")
+        }
     }
 
     private fun unregisterVolumeReceiver() {
@@ -393,11 +873,63 @@ class AdhanForegroundService : Service() {
         }
     }
 
-    private fun handleStop() {
-        isPlaying = false
+    private fun requestAudioFocus(): Boolean {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val playbackAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val focusRequest = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(playbackAttributes)
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                audioFocusRequest = focusRequest
+                audioManager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_ALARM,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
-        // Unregister volume receiver immediately
+    private fun abandonAudioFocus() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                (audioFocusRequest as? android.media.AudioFocusRequest)?.let {
+                    audioManager.abandonAudioFocusRequest(it)
+                }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun handleStop() {
+        if (isStopped && !isPlaying && mediaPlayer == null) return
+        isStopped = true
+        isPlaying = false
+        activeServiceInstance = null
+
+        // 1. Release MediaSession immediately
+        releaseMediaSession()
+
+        // 2. Unregister volume receiver immediately BEFORE restoring alarm volume
         unregisterVolumeReceiver()
+
+        // 3. Restore previous system alarm volume and abandon audio focus
+        restoreAlarmStreamVolume()
+        abandonAudioFocus()
 
         // Release AssetFileDescriptor
         try {
@@ -423,13 +955,6 @@ class AdhanForegroundService : Service() {
             }
         } catch (_: Exception) {}
         wakeLock = null
-
-        try {
-            if (screenWakeLock?.isHeld == true) {
-                screenWakeLock?.release()
-            }
-        } catch (_: Exception) {}
-        screenWakeLock = null
 
         // Check if persistent notification is enabled
         val isPersistentEnabled = try {
@@ -458,6 +983,11 @@ class AdhanForegroundService : Service() {
             }
         } catch (_: Exception) {}
 
+        // If persistent notification is enabled, update ID 8888 natively to the upcoming prayer immediately
+        if (isPersistentEnabled) {
+            refreshPersistentNotificationToNextPrayer(this)
+        }
+
         // Broadcast to close AdhanAlarmActivity if visible
         try {
             val stopBroadcast = Intent(BROADCAST_ADHAN_STOPPED).apply {
@@ -466,26 +996,50 @@ class AdhanForegroundService : Service() {
             sendBroadcast(stopBroadcast)
         } catch (_: Exception) {}
 
-        // Notify Flutter engine/channel so UI updates and persistent notification refreshes
+        // Notify Flutter engine/channel so UI updates and persistent notification refreshes once
         AdhanVolumeManager.notifyFlutterToStop()
         AdhanPlugin.notifyFlutterToStop()
-        AdhanPlugin.notifyPersistentNotificationUpdate("")
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "منبه الأذان (عالي الأولوية)",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "تنبيهات الأذان عند حلول موعد الصلاة"
-                setSound(null, null)
-                enableVibration(true)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            // Ensure any legacy or high-priority adhan channels are deleted
+            try {
+                nm?.deleteNotificationChannel("adhan_alarm_high_priority_v1")
+                nm?.deleteNotificationChannel("adhan_alarm_channel_v9")
+                nm?.deleteNotificationChannel("adhan_control_channel_v7")
+            } catch (_: Exception) {}
+
+            // Ensure persistent channel exists
+            if (nm?.getNotificationChannel(PERSISTENT_CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    PERSISTENT_CHANNEL_ID,
+                    "إشعار مواقيت الصلاة الدائم",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "عرض الصلاة القادمة والوقت المتبقي بشكل دائم في الإشعارات"
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                }
+                nm?.createNotificationChannel(channel)
             }
-            nm?.createNotificationChannel(channel)
+
+            // Ensure high-priority silent channel for active Adhan exists (visible on lock screen)
+            if (nm?.getNotificationChannel(ACTIVE_ADHAN_CHANNEL_ID) == null) {
+                val activeChannel = NotificationChannel(
+                    ACTIVE_ADHAN_CHANNEL_ID,
+                    "تنبيه الأذان النشط",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "إظهار إشعار الأذان وزر الإيقاف بوضوح أثناء الأذان وعلى شاشة القفل"
+                    setSound(null, null)
+                    enableVibration(true)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                }
+                nm?.createNotificationChannel(activeChannel)
+            }
         }
     }
 

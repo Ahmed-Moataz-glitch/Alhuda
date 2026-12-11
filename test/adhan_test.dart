@@ -349,5 +349,83 @@ void main() {
         completes,
       );
     });
+
+    test('MethodChannel onPersistentNotificationStopped disables persistent notification state', () async {
+      final service = AdhanAudioService();
+      await service.togglePersistentNotification(true);
+      expect(service.isPersistentNotificationEnabled, isTrue);
+
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final byteData = const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('onPersistentNotificationStopped'),
+      );
+      await messenger.handlePlatformMessage(
+        'com.example.alhuda/adhan',
+        byteData,
+        (ByteData? reply) {},
+      );
+
+      expect(service.isPersistentNotificationEnabled, isFalse);
+      await service.togglePersistentNotification(true);
+    });
+
+    test('Changing adhan and pre-prayer volume propagates to native channel and uses monotonic preview gain', () async {
+      final service = AdhanAudioService();
+      final adhanChannelCalls = <MethodCall>[];
+
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.example.alhuda/adhan'),
+        (MethodCall call) async {
+          adhanChannelCalls.add(call);
+          if (call.method == 'setAdhanVolume' ||
+              call.method == 'updateLiveAdhanVolume') {
+            return 0.75;
+          }
+          return true;
+        },
+      );
+
+      // 1. Preview gain curve is strictly monotonic and scaled perceptually
+      final lowGain = AdhanAudioService.computePreviewGain(0.1);
+      final midGain = AdhanAudioService.computePreviewGain(0.5);
+      final highGain = AdhanAudioService.computePreviewGain(1.0);
+      expect(lowGain, closeTo(0.0178, 0.002));
+      expect(midGain, closeTo(0.2973, 0.002));
+      expect(highGain, equals(1.0));
+      expect(lowGain < midGain && midGain < highGain, isTrue);
+
+      // 2. Changing adhan volume updates live native volume channel and clamps
+      await service.stop();
+      adhanChannelCalls.clear();
+      service.setAdhanVolume(0.4, reschedule: false);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(service.adhanVolume, closeTo(0.4, 0.001));
+      expect(
+        adhanChannelCalls.any(
+          (c) =>
+              c.method == 'updateLiveAdhanVolume' &&
+              (c.arguments['volume'] as num) == 0.4,
+        ),
+        isTrue,
+        reason: 'Calls were: ${adhanChannelCalls.map((c) => '${c.method}:${c.arguments}').toList()}',
+      );
+
+      // 3. Changing pre-prayer volume updates value and supports reschedule flag
+      service.setPrePrayerVolume(0.3, reschedule: false);
+      expect(service.prePrayerVolume, closeTo(0.3, 0.001));
+      service.setPrePrayerVolume(0.6, reschedule: true);
+      expect(service.prePrayerVolume, closeTo(0.6, 0.001));
+
+      // Cleanup
+      service.setAdhanVolume(1.0);
+      service.setPrePrayerVolume(1.0);
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.example.alhuda/adhan'),
+        (MethodCall methodCall) async => true,
+      );
+    });
   });
 }

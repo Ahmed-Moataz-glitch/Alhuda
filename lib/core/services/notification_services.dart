@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:ui';
 import 'package:alhuda/core/constants/app_colors.dart';
 import 'package:alhuda/core/constants/app_constants.dart';
@@ -7,6 +9,7 @@ import 'package:alhuda/features/prayer_times/data/models/adhan_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:path_provider/path_provider.dart';
 
 @pragma('vm:entry-point')
 void notificationTapBackground(NotificationResponse response) async {
@@ -134,6 +137,14 @@ abstract class NotificationServices {
         await flutterLocalNotificationsPlugin.cancel(id: 9991);
         await flutterLocalNotificationsPlugin.cancel(id: 9999);
         await flutterLocalNotificationsPlugin.cancel(id: prePrayerNotificationId);
+
+        final androidImpl = flutterLocalNotificationsPlugin
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >();
+        await androidImpl?.deleteNotificationChannel(channelId: 'adhan_alarm_high_priority_v1');
+        await androidImpl?.deleteNotificationChannel(channelId: 'adhan_alarm_channel_v9');
+        await androidImpl?.deleteNotificationChannel(channelId: 'adhan_control_channel_v7');
       } catch (_) {}
 
       final androidImpl = flutterLocalNotificationsPlugin
@@ -316,6 +327,12 @@ abstract class NotificationServices {
     String? body,
     bool enableFullScreenIntent = false,
   }) async {
+    if (AdhanAudioService.instance.isPersistentNotificationEnabled) {
+      await PrayerSchedulerService().updatePersistentPrayerNotification(
+        activePrayerName: isPlaying ? prayerName : null,
+      );
+      return;
+    }
     try {
       const channelId = 'adhan_control_channel_v7';
 
@@ -437,8 +454,26 @@ abstract class NotificationServices {
 
   static void handleStopPersistentAction({bool fromBackgroundIsolate = false}) async {
     try {
-      await cancelPersistentPrayerNotification();
-      await AdhanAudioService.instance.togglePersistentNotification(false);
+      if (fromBackgroundIsolate) {
+        try {
+          await _adhanChannel.invokeMethod('setPersistentNotificationEnabled', {
+            'enabled': false,
+          });
+        } catch (_) {}
+        try {
+          final dir = await getApplicationDocumentsDirectory();
+          final file = File('${dir.path}/alhuda_adhan_settings.json');
+          Map<String, dynamic> data = {};
+          if (await file.exists()) {
+            data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+          }
+          data['isPersistentNotificationEnabled'] = false;
+          await file.writeAsString(jsonEncode(data), flush: true);
+        } catch (_) {}
+        await cancelPersistentPrayerNotification();
+      } else {
+        await AdhanAudioService.instance.togglePersistentNotification(false);
+      }
     } catch (e) {
       debugPrint('Error stopping persistent notification: $e');
     }
@@ -504,6 +539,26 @@ abstract class NotificationServices {
     bool showProgressBar = false,
   }) async {
     try {
+      if (Platform.isAndroid) {
+        try {
+          final handled = await _adhanChannel.invokeMethod<bool>(
+            'showPersistentPrayerNotification',
+            {
+              'prayerName': prayerName,
+              'prayerTimeMillis': prayerTime.millisecondsSinceEpoch,
+              'isNegativeCounter': isNegativeCounter,
+              'hijriDate': hijriDate,
+              'expandedSchedule': expandedSchedule,
+              'progressPercent': progressPercent,
+              'showProgressBar': showProgressBar,
+            },
+          );
+          if (handled == true) return;
+        } catch (e) {
+          debugPrint('Native showPersistentPrayerNotification fallback: $e');
+        }
+      }
+
       final formattedTime = formatPrayerTime(prayerTime);
 
       final String title = isNegativeCounter
@@ -600,6 +655,11 @@ abstract class NotificationServices {
 
   static Future<void> cancelPersistentPrayerNotification() async {
     try {
+      if (Platform.isAndroid) {
+        try {
+          await _adhanChannel.invokeMethod('cancelPersistentPrayerNotification');
+        } catch (_) {}
+      }
       await flutterLocalNotificationsPlugin.cancel(id: persistentNotificationId);
     } catch (e) {
       debugPrint('Error canceling persistent prayer notification: $e');

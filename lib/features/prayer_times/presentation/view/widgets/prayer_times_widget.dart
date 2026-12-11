@@ -63,74 +63,118 @@ class _PrayerTimesWidgetState extends State<PrayerTimesWidget> {
     });
   }
 
-  Future<void> _initPrayerTimes() async {
+  Future<void> _initPrayerTimes({bool preferGps = false}) async {
     setState(() => _isLoading = true);
+    Location? savedLocation;
     try {
-      Position? position;
-      final permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.always ||
-          permission == LocationPermission.whileInUse) {
-        position =
-            await Geolocator.getLastKnownPosition() ??
-            await Geolocator.getCurrentPosition(
-              locationSettings: const LocationSettings(
-                accuracy: LocationAccuracy.medium,
-                timeLimit: Duration(seconds: 5),
-              ),
-            );
+      final saved = await PrayerSchedulerService().loadScheduleConfig();
+      if (saved != null) {
+        if (saved['method'] != null) {
+          _selectedMethod = CalculationMethod.values.firstWhere(
+            (m) => m.name == saved['method'],
+            orElse: () => CalculationMethod.egypt,
+          );
+        }
+        if (saved['dstMode'] != null) {
+          _egyptDstMode = EgyptDstMode.values.firstWhere(
+            (d) => d.name == saved['dstMode'],
+            orElse: () => EgyptDstMode.auto,
+          );
+        }
+        if (saved['location'] != null) {
+          final locMap = saved['location'] as Map<String, dynamic>;
+          savedLocation = Location(
+            id: locMap['id'] ?? 1,
+            name: locMap['name'] ?? 'القاهرة',
+            countryName: locMap['countryName'] ?? 'مصر',
+            countryCode: locMap['countryCode'] ?? 'EG',
+            latitude: (locMap['latitude'] as num?)?.toDouble() ?? 30.0444,
+            longitude: (locMap['longitude'] as num?)?.toDouble() ?? 31.2357,
+            hasFixedPrayerTime: locMap['hasFixedPrayerTime'] ?? false,
+          );
+        }
       }
 
-      if (position != null) {
-        Location? matchedLocation = await _muslimRepo.reverseGeocoder(
-          latitude: position.latitude,
-          longitude: position.longitude,
-        );
+      if (!preferGps && savedLocation != null) {
+        _currentLocation = savedLocation;
+        _displayName = savedLocation.countryName.isNotEmpty
+            ? '${savedLocation.name}، ${savedLocation.countryName}'
+            : savedLocation.name;
+      } else {
+        Position? position;
+        final permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.always ||
+            permission == LocationPermission.whileInUse) {
+          position =
+              await Geolocator.getLastKnownPosition() ??
+              await Geolocator.getCurrentPosition(
+                locationSettings: const LocationSettings(
+                  accuracy: LocationAccuracy.medium,
+                  timeLimit: Duration(seconds: 5),
+                ),
+              );
+        }
 
-        if (matchedLocation != null) {
-          final localizedLoc = LocationArabicHelper.toArabicLocation(
-            matchedLocation,
-          );
-          _currentLocation = localizedLoc;
-          _displayName = '${localizedLoc.name}، ${localizedLoc.countryName}';
-        } else {
-          _currentLocation = Location(
-            id: 0,
-            name: 'موقعي الحالي',
+        if (position != null) {
+          Location? matchedLocation = await _muslimRepo.reverseGeocoder(
             latitude: position.latitude,
             longitude: position.longitude,
-            countryCode: '',
-            countryName: '',
+          );
+
+          if (matchedLocation != null) {
+            final localizedLoc = LocationArabicHelper.toArabicLocation(
+              matchedLocation,
+            );
+            _currentLocation = localizedLoc;
+            _displayName = '${localizedLoc.name}، ${localizedLoc.countryName}';
+          } else {
+            _currentLocation = Location(
+              id: 0,
+              name: 'موقعي الحالي',
+              latitude: position.latitude,
+              longitude: position.longitude,
+              countryCode: '',
+              countryName: '',
+              hasFixedPrayerTime: false,
+            );
+            _displayName = 'موقعي الحالي';
+          }
+        } else if (savedLocation != null) {
+          _currentLocation = savedLocation;
+          _displayName = savedLocation.countryName.isNotEmpty
+              ? '${savedLocation.name}، ${savedLocation.countryName}'
+              : savedLocation.name;
+        } else {
+          // Fallback to Cairo in Arabic
+          _currentLocation = const Location(
+            id: 1,
+            name: 'القاهرة',
+            latitude: 30.0444,
+            longitude: 31.2357,
+            countryCode: 'EG',
+            countryName: 'مصر',
             hasFixedPrayerTime: false,
           );
-          _displayName = 'موقعي الحالي';
+          _displayName = 'القاهرة، مصر';
         }
-      } else {
-        // Fallback to Cairo in Arabic
-        _currentLocation = const Location(
-          id: 1,
-          name: 'القاهرة',
-          latitude: 30.0444,
-          longitude: 31.2357,
-          countryCode: 'EG',
-          countryName: 'مصر',
-          hasFixedPrayerTime: false,
-        );
-        _displayName = 'القاهرة، مصر';
       }
 
       await _fetchPrayersForLocation(_currentLocation!);
     } catch (_) {
       // Fallback default
-      _currentLocation = const Location(
-        id: 1,
-        name: 'القاهرة',
-        latitude: 30.0444,
-        longitude: 31.2357,
-        countryCode: 'EG',
-        countryName: 'مصر',
-        hasFixedPrayerTime: false,
-      );
-      _displayName = 'القاهرة، مصر';
+      _currentLocation = savedLocation ??
+          const Location(
+            id: 1,
+            name: 'القاهرة',
+            latitude: 30.0444,
+            longitude: 31.2357,
+            countryCode: 'EG',
+            countryName: 'مصر',
+            hasFixedPrayerTime: false,
+          );
+      _displayName = _currentLocation!.countryName.isNotEmpty
+          ? '${_currentLocation!.name}، ${_currentLocation!.countryName}'
+          : _currentLocation!.name;
       await _fetchPrayersForLocation(_currentLocation!);
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -181,7 +225,7 @@ class _PrayerTimesWidgetState extends State<PrayerTimesWidget> {
     final permission = await Geolocator.requestPermission();
     if (permission == LocationPermission.always ||
         permission == LocationPermission.whileInUse) {
-      await _initPrayerTimes();
+      await _initPrayerTimes(preferGps: true);
     }
   }
 

@@ -28,20 +28,9 @@ void prePrayerAlarmCallback(int id) async {
 
 @pragma('vm:entry-point')
 void persistentNotificationAlarmCallback(int id) async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await NotificationServices.initializeNotifications();
-  await AdhanAudioService.instance.init();
-
-  if (AdhanAudioService().isPersistentNotificationEnabled) {
-    try {
-      await PrayerSchedulerService().updatePersistentPrayerNotification();
-    } catch (_) {}
-  }
-
-  // Refresh rolling 7-day schedule in background so future alarms never expire
-  try {
-    await PrayerSchedulerService().scheduleUpcomingPrayers(null);
-  } catch (_) {}
+  // Native AdhanAlarmReceiver (ACTION_UPDATE_NOTIFICATION) handles persistent
+  // notification transitions natively without overwriting active Adhan playback.
+  return;
 }
 
 class PrayerSchedulerService {
@@ -51,6 +40,32 @@ class PrayerSchedulerService {
   factory PrayerSchedulerService() => _instance;
 
   PrayerSchedulerService._internal();
+
+  Future<void> _syncQueue = Future.value();
+  String? _lastScheduledDateKey;
+
+  static String _formatDateKey(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  bool get needsDailyReschedule =>
+      _lastScheduledDateKey != _formatDateKey(DateTime.now());
+
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _syncQueue = _syncQueue.catchError((_) {}).then((_) async {
+      try {
+        final res = await action();
+        if (!completer.isCompleted) completer.complete(res);
+      } catch (e, st) {
+        if (!completer.isCompleted) completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   static const int idFajr = 1001;
   static const int idDhuhr = 1002;
@@ -182,6 +197,24 @@ class PrayerSchedulerService {
     CalculationMethod? method,
     EgyptDstMode? dstMode,
     int? manualMinutesOffset,
+  }) {
+    return _enqueue(
+      () => _scheduleUpcomingPrayersInternal(
+        prayerTime,
+        location: location,
+        method: method,
+        dstMode: dstMode,
+        manualMinutesOffset: manualMinutesOffset,
+      ),
+    );
+  }
+
+  Future<void> _scheduleUpcomingPrayersInternal(
+    PrayerTime? prayerTime, {
+    Location? location,
+    CalculationMethod? method,
+    EgyptDstMode? dstMode,
+    int? manualMinutesOffset,
   }) async {
     if (!Platform.isAndroid) return;
 
@@ -242,13 +275,17 @@ class PrayerSchedulerService {
 
     const int daysToSchedule = 7;
     final nativeAlarmsList = <Map<String, dynamic>>[];
+    final dailySchedulesList = <Map<String, dynamic>>[];
     final selectedSound = AdhanAudioService().selectedSound;
     final adhanVolume = AdhanAudioService().adhanVolume;
     final isAlarmMode = AdhanAudioService().isAlarmMode;
     final preVolume = AdhanAudioService().prePrayerVolume;
     final preMinutes = AdhanAudioService().prePrayerMinutes;
     final rawRes = selectedSound.source.split('/').last.replaceAll('.mp3', '');
+    final isPersistentEnabled =
+        AdhanAudioService().isPersistentNotificationEnabled;
 
+    PrayerTime? todayPrayersForTable;
     for (int dayOffset = 0; dayOffset < daysToSchedule; dayOffset++) {
       final targetDate = now.add(Duration(days: dayOffset));
       PrayerTime? dayPrayers;
@@ -294,6 +331,26 @@ class PrayerSchedulerService {
           continue;
         }
       }
+
+      if (dayOffset == 0) {
+        todayPrayersForTable = dayPrayers;
+      }
+
+      try {
+        final hDay = HijriDate.fromDate(targetDate);
+        final dName = NotificationServices.getArabicDayName(targetDate.weekday);
+        final mName = NotificationServices.getArabicHijriMonthName(hDay.hMonth);
+        dailySchedulesList.add({
+          'dateKey': _formatDateKey(targetDate),
+          'hijriDate': '$dName، ${hDay.hDay} $mName ${hDay.hYear} هـ',
+          'fajr': NotificationServices.formatPrayerTime(dayPrayers.fajr),
+          'sunrise': NotificationServices.formatPrayerTime(dayPrayers.sunrise),
+          'dhuhr': NotificationServices.formatPrayerTime(dayPrayers.dhuhr),
+          'asr': NotificationServices.formatPrayerTime(dayPrayers.asr),
+          'maghrib': NotificationServices.formatPrayerTime(dayPrayers.maghrib),
+          'isha': NotificationServices.formatPrayerTime(dayPrayers.isha),
+        });
+      } catch (_) {}
 
       // Schedule only the 5 prescribed prayers. Sunrise is excluded!
       final dayPrayerList = [
@@ -353,37 +410,39 @@ class PrayerSchedulerService {
           await AndroidAlarmManager.cancel(preAlarmId);
         } catch (_) {}
 
-        // 3. Persistent Notification Refresh Alarms (at prayer time & 5-min fallback)
-        if (AdhanAudioService().isPersistentNotificationEnabled) {
+        // 3. Persistent Notification Refresh Alarms (native-only so background Dart never overwrites active Adhan)
+        if (isPersistentEnabled) {
           final notifAlarmId = (dayOffset * 100) + (baseId + 2000);
-          if (scheduledTime.isAfter(now)) {
+          // Only schedule NOTIFICATION_UPDATE at exact prayer time when Adhan is disabled for this prayer;
+          // otherwise AdhanForegroundService owns the notification at prayer time and refreshes on stop.
+          if (scheduledTime.isAfter(now) && !isAdhanEnabled) {
             nativeAlarmsList.add({
               'id': notifAlarmId,
               'type': 'NOTIFICATION_UPDATE',
               'triggerAtMillis': scheduledTime.millisecondsSinceEpoch,
               'prayerName': prayerName,
             });
-            await _scheduleSingleAlarm(
-              notifAlarmId,
-              scheduledTime,
-              persistentNotificationAlarmCallback,
-            );
           }
 
           final switchAlarmId = (dayOffset * 100) + (baseId + 2100);
-          final switchTime = scheduledTime.add(const Duration(minutes: 3));
+          final switchTime = scheduledTime.add(const Duration(minutes: 4));
           if (switchTime.isAfter(now)) {
-            await _scheduleSingleAlarm(
-              switchAlarmId,
-              switchTime,
-              persistentNotificationAlarmCallback,
-            );
+            nativeAlarmsList.add({
+              'id': switchAlarmId,
+              'type': 'NOTIFICATION_SWITCH',
+              'triggerAtMillis': switchTime.millisecondsSinceEpoch,
+              'prayerName': prayerName,
+            });
           }
+          try {
+            await AndroidAlarmManager.cancel(notifAlarmId);
+            await AndroidAlarmManager.cancel(switchAlarmId);
+          } catch (_) {}
         }
       }
 
       // 4. Sunrise persistent notification alarm (Sunrise has no Adhan, but triggers transition to Dhuhr countdown)
-      if (AdhanAudioService().isPersistentNotificationEnabled) {
+      if (isPersistentEnabled) {
         final sunriseAlarmId = (dayOffset * 100) + 2006;
         if (dayPrayers.sunrise.isAfter(now)) {
           nativeAlarmsList.add({
@@ -392,91 +451,99 @@ class PrayerSchedulerService {
             'triggerAtMillis': dayPrayers.sunrise.millisecondsSinceEpoch,
             'prayerName': 'الشروق',
           });
-          await _scheduleSingleAlarm(
-            sunriseAlarmId,
-            dayPrayers.sunrise,
-            persistentNotificationAlarmCallback,
+        }
+        try {
+          await AndroidAlarmManager.cancel(sunriseAlarmId);
+        } catch (_) {}
+
+        // 5. Midnight sync alarm to refresh Hijri date and daily schedule table at 00:00:05
+        if (dayOffset > 0) {
+          final midnightAlarmId = (dayOffset * 100) + 2099;
+          final midnightSyncTime = DateTime(
+            targetDate.year,
+            targetDate.month,
+            targetDate.day,
+            0,
+            0,
+            5,
           );
+          if (midnightSyncTime.isAfter(now)) {
+            nativeAlarmsList.add({
+              'id': midnightAlarmId,
+              'type': 'MIDNIGHT_SYNC',
+              'triggerAtMillis': midnightSyncTime.millisecondsSinceEpoch,
+              'prayerName': '',
+            });
+          }
         }
       }
     }
+
+    // Build timetable and hijri string to cache in native SharedPreferences
+    String nativeScheduleTable = '';
+    String nativeHijriDate = '';
+    try {
+      final h = HijriDate.now();
+      final dayName = NotificationServices.getArabicDayName(now.weekday);
+      final monthName = NotificationServices.getArabicHijriMonthName(h.hMonth);
+      nativeHijriDate = '$dayName، ${h.hDay} $monthName ${h.hYear} هـ';
+    } catch (_) {}
+
+    try {
+      final todayPrayers = prayerTime ?? todayPrayersForTable;
+      if (todayPrayers != null) {
+        final fTime = NotificationServices.formatPrayerTime(todayPrayers.fajr);
+        final sTime = NotificationServices.formatPrayerTime(todayPrayers.sunrise);
+        final dTime = NotificationServices.formatPrayerTime(todayPrayers.dhuhr);
+        final aTime = NotificationServices.formatPrayerTime(todayPrayers.asr);
+        final mTime = NotificationServices.formatPrayerTime(todayPrayers.maghrib);
+        final iTime = NotificationServices.formatPrayerTime(todayPrayers.isha);
+        nativeScheduleTable = [
+          'الفجر: $fTime  •  الشروق: $sTime',
+          'الظهر: $dTime  •  العصر: $aTime',
+          'المغرب: $mTime  •  العشاء: $iTime',
+        ].join('\n');
+      }
+    } catch (_) {}
 
     // Schedule exact native alarms for 100% reliability in Doze/Lock screen
     try {
       const channel = MethodChannel('com.example.alhuda/adhan');
       await channel.invokeMethod('scheduleNativeAlarms', {
         'alarms': nativeAlarmsList,
+        'scheduleTable': nativeScheduleTable,
+        'hijriDate': nativeHijriDate,
+        'dailySchedules': dailySchedulesList,
       });
+      _lastScheduledDateKey = _formatDateKey(now);
     } catch (e) {
       debugPrint('Error invoking scheduleNativeAlarms: $e');
     }
 
     // Immediately refresh persistent notification if enabled
-    if (AdhanAudioService().isPersistentNotificationEnabled) {
-      await updatePersistentPrayerNotification(prayerTime: prayerTime);
-    }
-  }
-
-  Future<void> _scheduleSingleAlarm(
-    int id,
-    DateTime scheduledTime,
-    Function(int) callback,
-  ) async {
-    // 1. Try setAlarmClock (bypasses Doze mode & OEM battery killers like Xiaomi, Samsung, Huawei)
-    try {
-      await AndroidAlarmManager.oneShotAt(
-        scheduledTime,
-        id,
-        callback,
-        exact: true,
-        wakeup: true,
-        alarmClock: true,
-        allowWhileIdle: true,
-        rescheduleOnReboot: true,
-      );
-      return;
-    } catch (e) {
-      debugPrint('AlarmClock mode not permitted or failed for id $id: $e');
-    }
-
-    // 2. Fallback: exact allowWhileIdle
-    try {
-      await AndroidAlarmManager.oneShotAt(
-        scheduledTime,
-        id,
-        callback,
-        exact: true,
-        wakeup: true,
-        alarmClock: false,
-        allowWhileIdle: true,
-        rescheduleOnReboot: true,
-      );
-      return;
-    } catch (e2) {
-      debugPrint('Exact allowWhileIdle failed for id $id: $e2');
-    }
-
-    // 3. Fallback: non-exact
-    try {
-      await AndroidAlarmManager.oneShotAt(
-        scheduledTime,
-        id,
-        callback,
-        exact: false,
-        wakeup: true,
-        alarmClock: false,
-        allowWhileIdle: true,
-        rescheduleOnReboot: true,
-      );
-      return;
-    } catch (e3) {
-      debugPrint('Non-exact alarm failed for id $id: $e3');
+    if (isPersistentEnabled) {
+      await _updatePersistentPrayerNotificationInternal(prayerTime: prayerTime);
     }
   }
 
   Future<void> updatePersistentPrayerNotification({
     PrayerTime? prayerTime,
     String? activePrayerName,
+    DateTime? minAfterTime,
+  }) {
+    return _enqueue(
+      () => _updatePersistentPrayerNotificationInternal(
+        prayerTime: prayerTime,
+        activePrayerName: activePrayerName,
+        minAfterTime: minAfterTime,
+      ),
+    );
+  }
+
+  Future<void> _updatePersistentPrayerNotificationInternal({
+    PrayerTime? prayerTime,
+    String? activePrayerName,
+    DateTime? minAfterTime,
   }) async {
     if (!Platform.isAndroid) return;
     if (!AdhanAudioService().isPersistentNotificationEnabled) {
@@ -484,63 +551,83 @@ class PrayerSchedulerService {
       return;
     }
 
-    // If an Adhan is currently actively playing natively or in Dart, and no specific active prayer is passed,
-    // do not overwrite notification 8888 with the next prayer. AdhanForegroundService manages notification 8888
-    // with high priority, Adhan title, muadhin, and the stop action button.
+    // Never overwrite the high-priority active Adhan foreground service notification
     if (activePrayerName == null || activePrayerName.isEmpty) {
+      try {
+        const ch = MethodChannel('com.example.alhuda/adhan');
+        final isNativePlaying =
+            await ch.invokeMethod<bool>('isNativeForegroundPlaying') ?? false;
+        if (isNativePlaying) {
+          return;
+        }
+      } catch (_) {}
+    }
+
+    String? currentActivePrayer = activePrayerName;
+    if (currentActivePrayer == null || currentActivePrayer.isEmpty) {
       final isPlayingAdhan = await AdhanAudioService.instance.isAdhanActive();
       if (isPlayingAdhan) {
-        return;
+        try {
+          const ch = MethodChannel('com.example.alhuda/adhan');
+          final nativePrayer =
+              await ch.invokeMethod<String>('getCurrentAdhanPrayerName');
+          if (nativePrayer != null && nativePrayer.isNotEmpty) {
+            currentActivePrayer = nativePrayer;
+          }
+        } catch (_) {}
       }
     }
 
-    final now = DateTime.now();
+    final rawNow = DateTime.now();
+    final now = (minAfterTime != null && minAfterTime.isAfter(rawNow))
+        ? minAfterTime
+        : rawNow;
     PrayerTime? prayers = prayerTime;
 
-    if (prayers == null) {
-      final saved = await loadScheduleConfig();
-      Location activeLocation;
-      CalculationMethod activeMethod = CalculationMethod.egypt;
-      EgyptDstMode activeDstMode = EgyptDstMode.auto;
-      int activeOffset = 0;
+    final saved = await loadScheduleConfig();
+    Location activeLocation;
+    CalculationMethod activeMethod = CalculationMethod.egypt;
+    EgyptDstMode activeDstMode = EgyptDstMode.auto;
+    int activeOffset = 0;
 
-      if (saved != null && saved['location'] != null) {
-        final locMap = saved['location'] as Map<String, dynamic>;
-        activeLocation = Location(
-          id: locMap['id'] ?? 1,
-          name: locMap['name'] ?? 'القاهرة',
-          countryName: locMap['countryName'] ?? 'مصر',
-          countryCode: locMap['countryCode'] ?? 'EG',
-          latitude: (locMap['latitude'] as num?)?.toDouble() ?? 30.0444,
-          longitude: (locMap['longitude'] as num?)?.toDouble() ?? 31.2357,
-          hasFixedPrayerTime: locMap['hasFixedPrayerTime'] ?? false,
-        );
-        if (saved['method'] != null) {
-          activeMethod = CalculationMethod.values.firstWhere(
-            (m) => m.name == saved['method'],
-            orElse: () => CalculationMethod.egypt,
-          );
-        }
-        if (saved['dstMode'] != null) {
-          activeDstMode = EgyptDstMode.values.firstWhere(
-            (d) => d.name == saved['dstMode'],
-            orElse: () => EgyptDstMode.auto,
-          );
-        }
-        activeOffset = (saved['manualMinutesOffset'] as num?)?.toInt() ?? 0;
-      } else {
-        activeLocation = const Location(
-          id: 1,
-          name: 'القاهرة',
-          countryName: 'مصر',
-          countryCode: 'EG',
-          latitude: 30.0444,
-          longitude: 31.2357,
-          hasFixedPrayerTime: false,
+    if (saved != null && saved['location'] != null) {
+      final locMap = saved['location'] as Map<String, dynamic>;
+      activeLocation = Location(
+        id: locMap['id'] ?? 1,
+        name: locMap['name'] ?? 'القاهرة',
+        countryName: locMap['countryName'] ?? 'مصر',
+        countryCode: locMap['countryCode'] ?? 'EG',
+        latitude: (locMap['latitude'] as num?)?.toDouble() ?? 30.0444,
+        longitude: (locMap['longitude'] as num?)?.toDouble() ?? 31.2357,
+        hasFixedPrayerTime: locMap['hasFixedPrayerTime'] ?? false,
+      );
+      if (saved['method'] != null) {
+        activeMethod = CalculationMethod.values.firstWhere(
+          (m) => m.name == saved['method'],
+          orElse: () => CalculationMethod.egypt,
         );
       }
+      if (saved['dstMode'] != null) {
+        activeDstMode = EgyptDstMode.values.firstWhere(
+          (d) => d.name == saved['dstMode'],
+          orElse: () => EgyptDstMode.auto,
+        );
+      }
+      activeOffset = (saved['manualMinutesOffset'] as num?)?.toInt() ?? 0;
+    } else {
+      activeLocation = const Location(
+        id: 1,
+        name: 'القاهرة',
+        countryName: 'مصر',
+        countryCode: 'EG',
+        latitude: 30.0444,
+        longitude: 31.2357,
+        hasFixedPrayerTime: false,
+      );
+    }
 
-      final muslimRepo = MuslimRepository();
+    final muslimRepo = MuslimRepository();
+    if (prayers == null) {
       try {
         final raw = await muslimRepo.getPrayerTimes(
           location: activeLocation,
@@ -581,10 +668,11 @@ class PrayerSchedulerService {
     bool isNegativeCounter = false;
     int progressPercent = 0;
 
-    if (activePrayerName != null && activePrayerName.isNotEmpty) {
+    final activeName = currentActivePrayer;
+    if (activeName != null && activeName.isNotEmpty) {
       final matched = prescribedPrayers.firstWhere(
-        (e) => e.key == activePrayerName,
-        orElse: () => MapEntry(activePrayerName, now),
+        (e) => e.key == activeName,
+        orElse: () => MapEntry(activeName, now),
       );
       displayPrayerName = matched.key;
       displayPrayerTime = matched.value;
@@ -618,10 +706,33 @@ class PrayerSchedulerService {
         }
       }
 
-      // If after Isha window, next prayer is tomorrow's Fajr
+      // If after Isha window, next prayer is tomorrow's actual Fajr
       if (displayPrayerName.isEmpty) {
         displayPrayerName = 'الفجر';
-        displayPrayerTime = prayers.fajr.add(const Duration(days: 1));
+        DateTime tomorrowFajr = prayers.fajr.add(const Duration(days: 1));
+        try {
+          final tomorrowDate = now.add(const Duration(days: 1));
+          final rawTomorrow = await muslimRepo.getPrayerTimes(
+            location: activeLocation,
+            date: tomorrowDate,
+            attribute: PrayerAttribute(
+              calculationMethod: activeMethod,
+              asrMethod: AsrMethod.shafii,
+              higherLatitudeMethod: HigherLatitudeMethod.angleBased,
+            ),
+          );
+          if (rawTomorrow != null) {
+            final adjustedTomorrow = EgyptDstHelper.adjustPrayerTimesForEgypt(
+              prayer: rawTomorrow,
+              location: activeLocation,
+              date: tomorrowDate,
+              mode: activeDstMode,
+              additionalMinutesOffset: activeOffset,
+            );
+            tomorrowFajr = adjustedTomorrow.fajr;
+          }
+        } catch (_) {}
+        displayPrayerTime = tomorrowFajr;
         isNegativeCounter = false;
         prevTime = prayers.isha;
       }
@@ -639,7 +750,7 @@ class PrayerSchedulerService {
     // Hijri date string in authentic Arabic with day name
     String hijriString = '';
     try {
-      final h = HijriDate.now();
+      final h = HijriDate.fromDate(now);
       final dayName = NotificationServices.getArabicDayName(now.weekday);
       final monthName = NotificationServices.getArabicHijriMonthName(h.hMonth);
       hijriString = '$dayName، ${h.hDay} $monthName ${h.hYear} هـ';
@@ -688,8 +799,8 @@ class PrayerSchedulerService {
         await AndroidAlarmManager.cancel((day * 100) + normalizedBase + 2000);
         await AndroidAlarmManager.cancel((day * 100) + normalizedBase + 2100);
       }
-      const channel = MethodChannel('com.example.alhuda/adhan');
-      await channel.invokeMethod('cancelNativeAlarms');
+      // Rebuild native schedule so only the remaining enabled prayers stay scheduled
+      await scheduleUpcomingPrayers(null);
     } catch (e) {
       debugPrint('Error canceling prayer alarm: $e');
     }

@@ -68,7 +68,8 @@ void main() {
       expect(juzs[29].startSurahName, 'النبأ');
     });
 
-    test('Searches ayahs with Arabic diacritic normalization', () {
+    test('Searches ayahs with Arabic diacritic normalization', () async {
+      await QuranService.instance.ensureEmbeddedTextLoaded();
       final results = QuranService.instance.search('الحمد لله');
       expect(results.isNotEmpty, isTrue);
 

@@ -35,6 +35,9 @@
                 <action android:name="dev.glitch.alhuda.ACTION_PRAYER_ALARM" />
                 <action android:name="dev.glitch.alhuda.ACTION_PRE_PRAYER_ALARM" />
                 <action android:name="dev.glitch.alhuda.ACTION_UPDATE_NOTIFICATION" />
+                <action android:name="dev.glitch.alhuda.ACTION_STOP_PERSISTENT" />
+                <action android:name="dev.glitch.alhuda.ACTION_RESTORE_PERSISTENT" />
+                <action android:name="dev.glitch.alhuda.ACTION_STOP_ADHAN" />
             </intent-filter>
         </receiver>
 
@@ -45,6 +48,9 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
