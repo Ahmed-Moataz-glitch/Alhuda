@@ -289,7 +289,7 @@ class _PageTafsirBottomSheetState extends State<PageTafsirBottomSheet> {
                         SizedBox(width: 4.w),
                         Icon(
                           Icons.offline_pin_rounded,
-                          size: 14.r,
+                          size: 17.r,
                           color: isSelected ? Colors.white : Colors.green.shade700,
                         ),
                       ],
@@ -548,7 +548,7 @@ class _PageTafsirBottomSheetState extends State<PageTafsirBottomSheet> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.auto_stories_rounded, size: 14.r, color: AppColors.primary),
+                  Icon(Icons.auto_stories_rounded, size: 17.r, color: AppColors.primary),
                   SizedBox(width: 6.w),
                   Text(
                     '${item.surahName} • آية ${item.ayahNumber}',

@@ -743,7 +743,7 @@ class _QiblaWidgetState extends State<QiblaWidget>
                   children: [
                     Icon(
                       Icons.gps_fixed_rounded,
-                      size: 14.sp,
+                      size: 17.sp,
                       color: const Color(0xFF2E7D32),
                     ),
                     SizedBox(width: 4.w),
@@ -1249,7 +1249,7 @@ class _CitySelectionModalState extends State<_CitySelectionModal> {
                             ),
                           ),
                           trailing: const Icon(Icons.arrow_forward_ios_rounded,
-                              size: 14),
+                              size: 17),
                           onTap: () => widget.onCitySelected(city),
                         );
                       },

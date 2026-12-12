@@ -286,7 +286,7 @@ ${name.quranVerse} [${name.surahRef}]
                       child: Icon(
                         Icons.auto_awesome,
                         color: Colors.amber.shade300,
-                        size: 16.sp,
+                        size: 19.sp,
                       ),
                     ),
                     Container(
@@ -574,7 +574,7 @@ ${name.quranVerse} [${name.surahRef}]
                   onPressed: _resetTasbeeh,
                   icon: Icon(
                     Icons.refresh_rounded,
-                    size: 16.sp,
+                    size: 19.sp,
                     color: Colors.grey,
                   ),
                   label: Text(

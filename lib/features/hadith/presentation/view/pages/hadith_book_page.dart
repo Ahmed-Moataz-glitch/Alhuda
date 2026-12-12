@@ -400,7 +400,7 @@ class _HadithBookPageState extends State<HadithBookPage> {
                                       ),
                                       Icon(
                                         Icons.arrow_forward_ios_rounded,
-                                        size: 16.sp,
+                                        size: 18.sp,
                                         color: AppColors.textSecondary
                                             .withValues(alpha: 0.6),
                                       ),
@@ -434,7 +434,7 @@ class _HadithBookPageState extends State<HadithBookPage> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: Colors.white, size: 14.sp),
+          Icon(icon, color: Colors.white, size: 17.sp),
           SizedBox(width: 5.w),
           Text(
             text,

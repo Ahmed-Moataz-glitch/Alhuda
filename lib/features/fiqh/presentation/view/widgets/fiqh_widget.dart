@@ -442,7 +442,7 @@ class _FiqhWidgetState extends State<FiqhWidget> {
             if (icon != null) ...[
               Icon(
                 icon,
-                size: 15.sp,
+                size: 18.sp,
                 color: isSelected ? Colors.white : AppColors.primary,
               ),
               SizedBox(width: 4.w),
@@ -559,7 +559,7 @@ class _FiqhWidgetState extends State<FiqhWidget> {
                         children: [
                           Icon(
                             Icons.menu_book_rounded,
-                            size: 13.sp,
+                            size: 16.sp,
                             color: AppColors.primary.withAlpha(180),
                           ),
                           SizedBox(width: 4.w),
@@ -575,7 +575,7 @@ class _FiqhWidgetState extends State<FiqhWidget> {
                           SizedBox(width: 10.w),
                           Icon(
                             Icons.gavel_rounded,
-                            size: 13.sp,
+                            size: 16.sp,
                             color: AppColors.primary.withAlpha(180),
                           ),
                           SizedBox(width: 4.w),
@@ -782,7 +782,7 @@ class _FiqhWidgetState extends State<FiqhWidget> {
                   children: [
                     Icon(
                       Icons.folder_open_rounded,
-                      size: 13.sp,
+                      size: 16.sp,
                       color: AppColors.primary,
                     ),
                     SizedBox(width: 4.w),

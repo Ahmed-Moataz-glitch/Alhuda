@@ -270,7 +270,7 @@ class _QiblahOfflineViewState extends State<QiblahOfflineView> {
                         city.countryAr,
                         style: TextStyle(color: AppColors.textSecondary),
                       ),
-                      trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+                      trailing: const Icon(Icons.arrow_forward_ios, size: 17),
                       onTap: () {
                         setState(() {
                           _currentLat = city.latitude;
@@ -343,7 +343,7 @@ class _QiblahOfflineViewState extends State<QiblahOfflineView> {
                   ),
                   TextButton.icon(
                     onPressed: _showCityPicker,
-                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    icon: const Icon(Icons.tune_rounded, size: 19),
                     label: const Text('تغيير المدينة'),
                     style: TextButton.styleFrom(
                       foregroundColor: AppColors.primary,

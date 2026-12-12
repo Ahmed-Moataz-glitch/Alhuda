@@ -17,7 +17,7 @@ void main() {
     test('Features list contains all key application sections with valid data', () {
       final features = AppGuideData.getFeatures();
       expect(features, isNotEmpty);
-      expect(features.length, equals(9));
+      expect(features.length, equals(10));
 
       for (final feature in features) {
         expect(feature.id, isNotEmpty);

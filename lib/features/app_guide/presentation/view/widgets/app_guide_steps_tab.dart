@@ -227,7 +227,7 @@ class _AppGuideStepsTabState extends State<AppGuideStepsTab> {
                     Icon(
                       Icons.lightbulb_outline_rounded,
                       color: Colors.amber.shade800,
-                      size: 17.sp,
+                      size: 19.sp,
                     ),
                     SizedBox(width: 8.w),
                     Expanded(

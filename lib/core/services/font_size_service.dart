@@ -81,6 +81,15 @@ enum AppFeature {
     previewSubtitle: '«فقه العبادات: شروط وأركان الصلاة والطهارة»',
     previewFontFamily: 'Almarai',
   ),
+  tajweedMutun(
+    title: 'متون التجويد',
+    key: 'tajweed_mutun',
+    icon: Icons.import_contacts_rounded,
+    previewTitle:
+        'يَقُولُ رَاجِي رَحْمَةِ الْغَفُورِ ۞ دَوْمًا سُلَيْمَانُ هُوَ الْجَمْزُورِي',
+    previewSubtitle: '«تحفة الأطفال والمقدمة الجزرية في علم التجويد»',
+    previewFontFamily: 'Amiri',
+  ),
   qibla(
     title: 'القبلة',
     key: 'qibla',
@@ -135,6 +144,12 @@ enum AppFeature {
     if (clean.contains('أذكار') || clean.contains('اذكار')) return AppFeature.azkar;
     if (clean.contains('أسماء الله') || clean.contains('اسماء الله')) return AppFeature.allahNames;
     if (clean.contains('فقه') || clean.contains('أحكام')) return AppFeature.fiqh;
+    if (clean.contains('تجويد') ||
+        clean.contains('متون') ||
+        clean.contains('تحفة') ||
+        clean.contains('جزرية')) {
+      return AppFeature.tajweedMutun;
+    }
     if (clean.contains('قبلة') || clean.contains('كعبة')) return AppFeature.qibla;
     if (clean.contains('دليل')) return AppFeature.appGuide;
     return null;

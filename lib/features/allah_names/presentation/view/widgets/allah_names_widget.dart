@@ -268,7 +268,7 @@ class _AllahNamesWidgetState extends State<AllahNamesWidget> {
                 Icon(
                   Icons.auto_awesome,
                   color: Colors.amber.shade300,
-                  size: 15.sp,
+                  size: 18.sp,
                 ),
                 SizedBox(width: 8.w),
                 Text(
@@ -366,7 +366,7 @@ class _AllahNamesWidgetState extends State<AllahNamesWidget> {
                         children: [
                           Icon(
                             Icons.star_rounded,
-                            size: 13.sp,
+                            size: 16.sp,
                             color: isDark ? Colors.amber.shade300 : Colors.amber.shade900,
                           ),
                           SizedBox(width: 4.w),

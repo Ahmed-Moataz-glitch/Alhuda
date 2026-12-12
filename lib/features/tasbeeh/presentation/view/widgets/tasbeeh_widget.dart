@@ -366,7 +366,7 @@ class _TasbeehWidgetState extends State<TasbeehWidget> {
                   children: [
                     Icon(
                       Icons.auto_awesome_rounded,
-                      size: 13.sp,
+                      size: 16.sp,
                       color: AppColors.primary,
                     ),
                     SizedBox(width: 6.w),
@@ -550,7 +550,7 @@ class _TasbeehWidgetState extends State<TasbeehWidget> {
               children: [
                 Icon(
                   Icons.insights_rounded,
-                  size: 16.sp,
+                  size: 19.sp,
                   color: AppColors.textSecondary,
                 ),
                 SizedBox(width: 6.w),

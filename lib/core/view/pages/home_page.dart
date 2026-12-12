@@ -16,6 +16,7 @@ import 'package:alhuda/features/takweem/presentation/view/widgets/hijri_calendar
 import 'package:alhuda/features/prayer_times/presentation/view/widgets/prayer_times_widget.dart';
 import 'package:alhuda/features/qibla/presentation/view/pages/qiblah_page.dart';
 import 'package:alhuda/features/quran/presentation/view/widgets/quran_widget.dart';
+import 'package:alhuda/features/tajweed_mutun/presentation/view/widgets/tajweed_mutun_widget.dart';
 import 'package:alhuda/features/app_guide/presentation/view/pages/app_guide_page.dart';
 import 'package:alhuda/features/tasbeeh/presentation/view/widgets/tasbeeh_widget.dart';
 import 'package:alhuda/core/services/update_service.dart';
@@ -192,6 +193,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       badge: 'أحكام ومسائل',
       icon: Icons.library_books_rounded,
       builder: () => const FiqhWidget(),
+    ),
+    _HomeFeatureItem(
+      title: 'متون التجويد',
+      subtitle: 'تحفة الأطفال والجزرية صوتاً ونصاً',
+      badge: 'صوت ونص',
+      icon: Icons.import_contacts_rounded,
+      builder: () => const TajweedMutunWidget(),
     ),
     _HomeFeatureItem(
       title: 'القبلة',
@@ -494,9 +502,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           Icon(
                             Icons.play_circle_fill_rounded,
                             color: Colors.amber.shade200,
-                            size: isWide ? 16.0 : 14.sp,
+                            size: isWide ? 20.0 : 18.sp,
                           ),
-                          SizedBox(width: 4.w),
+                          SizedBox(width: 5.w),
                           Text(
                             'دليل الاستخدام بالفيديو',
                             style: TextStyle(
@@ -506,11 +514,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               color: Colors.white,
                             ),
                           ),
-                          SizedBox(width: 3.w),
+                          SizedBox(width: 4.w),
                           Icon(
                             Icons.arrow_forward_ios_rounded,
                             color: Colors.amber.shade200,
-                            size: isWide ? 11.0 : 9.sp,
+                            size: isWide ? 14.0 : 13.sp,
                           ),
                         ],
                       ),
@@ -555,8 +563,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// بطاقة القسم داخل الـ GridView المتكيف
   Widget _buildFeatureCard(_HomeFeatureItem item, {bool isWide = false}) {
-    final iconBoxSize = isWide ? 44.0 : 40.w;
-    final iconSize = isWide ? 23.0 : 21.sp;
+    final iconBoxSize = isWide ? 48.0 : 44.w;
+    final iconSize = isWide ? 27.0 : 25.sp;
     final titleSize = isWide ? 16.0 : 15.sp;
     final subtitleSize = isWide ? 11.5 : 10.sp;
 
@@ -669,7 +677,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   children: [
                     Icon(
                       Icons.arrow_forward_ios_rounded,
-                      size: isWide ? 16.0 : 16.sp,
+                      size: isWide ? 18.0 : 18.sp,
                       color: AppColors.primary.withAlpha(140),
                     ),
                   ],
@@ -837,7 +845,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   child: Icon(
                     themeService.themeModeIcon,
                     key: ValueKey(themeService.themeMode),
-                    size: 16.r,
+                    size: 20.r,
                     color: themeService.isDarkMode
                         ? Colors.amber
                         : AppColors.primary,
@@ -907,7 +915,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   children: [
                     Icon(
                       Icons.format_size_rounded,
-                      size: 16.r,
+                      size: 20.r,
                       color: AppColors.primary,
                     ),
                     if (isHomeCustom)

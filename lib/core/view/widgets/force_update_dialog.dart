@@ -209,7 +209,7 @@ class ForceUpdateDialog extends StatelessWidget {
         children: [
           Icon(
             Icons.verified_rounded,
-            size: 13.sp,
+            size: 16.sp,
             color: AppColors.primary,
           ),
           SizedBox(width: 5.w),
@@ -256,7 +256,7 @@ class ForceUpdateDialog extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: 8.w),
               child: Icon(
                 Icons.arrow_back_rounded,
-                size: 14.sp,
+                size: 17.sp,
                 color: AppColors.primary,
               ),
             ),
@@ -302,7 +302,7 @@ class ForceUpdateDialog extends StatelessWidget {
               children: [
                 Icon(
                   Icons.check_circle_outline_rounded,
-                  size: 14.sp,
+                  size: 17.sp,
                   color: AppColors.primary,
                 ),
                 SizedBox(width: 8.w),
@@ -375,7 +375,7 @@ class ForceUpdateDialog extends StatelessWidget {
         ),
         icon: Icon(
           Icons.refresh_rounded,
-          size: 16.sp,
+          size: 19.sp,
         ),
         label: Text(
           'تحققت بالفعل؟ إعادة الفحص',

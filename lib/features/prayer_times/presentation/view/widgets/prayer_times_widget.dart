@@ -857,7 +857,7 @@ class _PrayerTimesWidgetState extends State<PrayerTimesWidget> {
                           SizedBox(width: 4.w),
                           Icon(
                             Icons.tune_rounded,
-                            size: 14.sp,
+                            size: 17.sp,
                             color: Colors.white.withAlpha(200),
                           ),
                         ],
@@ -1386,7 +1386,7 @@ class _CitySearchBottomSheetState extends State<_CitySearchBottomSheet> {
                             ),
                             trailing: Icon(
                               Icons.arrow_back_ios_new_rounded,
-                              size: 14.sp,
+                              size: 17.sp,
                               color: AppColors.primary.withAlpha(120),
                             ),
                             onTap: () {

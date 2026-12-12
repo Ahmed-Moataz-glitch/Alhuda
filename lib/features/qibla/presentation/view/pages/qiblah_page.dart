@@ -163,7 +163,7 @@ class _QiblahPageState extends State<QiblahPage> {
                 children: [
                   Icon(
                     icon,
-                    size: 16.sp,
+                    size: 18.sp,
                     color: isSelected
                         ? Colors.white
                         : (isSupported ? AppColors.primary : Colors.grey),

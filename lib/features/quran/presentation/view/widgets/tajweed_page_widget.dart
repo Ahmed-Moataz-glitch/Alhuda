@@ -352,7 +352,7 @@ class _TajweedPageWidgetState extends State<TajweedPageWidget> {
                 });
                 _loadImage();
               },
-              icon: const Icon(Icons.refresh_rounded, size: 16),
+              icon: const Icon(Icons.refresh_rounded, size: 20),
               label: const Text('إعادة المحاولة', style: TextStyle(fontFamily: 'Almarai')),
             ),
           ],

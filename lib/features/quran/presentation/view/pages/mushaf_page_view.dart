@@ -1414,13 +1414,13 @@ class _MushafPageState extends State<MushafPageView> {
                                 child: Row(
                                   children: [
                                     CircleAvatar(
-                                      radius: 16.r,
+                                      radius: 18.r,
                                       backgroundColor: AppColors.primary
                                           .withAlpha(25),
                                       child: Icon(
                                         Icons.record_voice_over_rounded,
                                         color: AppColors.primary,
-                                        size: 16.r,
+                                        size: 19.r,
                                       ),
                                     ),
                                     SizedBox(width: 10.w),
@@ -1771,7 +1771,7 @@ class _MushafPageState extends State<MushafPageView> {
                                   SizedBox(width: 2.w),
                                   Icon(
                                     Icons.arrow_forward_ios_rounded,
-                                    size: 10.sp,
+                                    size: 14.sp,
                                   ),
                                 ],
                               ),
@@ -1996,7 +1996,7 @@ class _MushafPageState extends State<MushafPageView> {
                                   children: [
                                     Icon(
                                       Icons.check_circle_rounded,
-                                      size: 13.r,
+                                      size: 16.r,
                                       color: Colors.green,
                                     ),
                                     SizedBox(width: 4.w),
@@ -2195,7 +2195,7 @@ class _MushafPageState extends State<MushafPageView> {
                         vertical: 2.h,
                       ),
                     ),
-                    icon: const Icon(Icons.cancel_outlined, size: 16),
+                    icon: const Icon(Icons.cancel_outlined, size: 19),
                     label: const Text(
                       'إلغاء التحميل',
                       style: TextStyle(fontFamily: 'Almarai', fontSize: 11),
@@ -2414,7 +2414,7 @@ class _MushafPageState extends State<MushafPageView> {
                                       Icon(
                                         Icons.check_rounded,
                                         color: Colors.green.shade700,
-                                        size: 13.r,
+                                        size: 16.r,
                                       ),
                                       SizedBox(width: 3.w),
                                       Text(
@@ -2891,7 +2891,7 @@ class _MushafPageState extends State<MushafPageView> {
                               icon: const Icon(
                                 Icons.close,
                                 color: Colors.white,
-                                size: 16,
+                                size: 20,
                               ),
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(),
@@ -3078,7 +3078,7 @@ class _MushafPageState extends State<MushafPageView> {
                   Icon(
                     Icons.touch_app_rounded,
                     color: AppColors.primary,
-                    size: 16,
+                    size: 19,
                   ),
                 ],
               ),
@@ -3365,7 +3365,7 @@ class _MushafPageState extends State<MushafPageView> {
                                 ? Icons.pause_rounded
                                 : Icons.headphones_rounded,
                             color: Colors.white,
-                            size: 13,
+                            size: 17,
                           ),
                           const SizedBox(width: 4),
                           Text(
@@ -3406,7 +3406,7 @@ class _MushafPageState extends State<MushafPageView> {
                       Icon(
                         Icons.menu_book_rounded,
                         color: AppColors.primary,
-                        size: 13,
+                        size: 17,
                       ),
                       const SizedBox(width: 4),
                       Text(
@@ -3439,7 +3439,7 @@ class _MushafPageState extends State<MushafPageView> {
                     children: [
                       Icon(
                         Icons.record_voice_over_rounded,
-                        size: 13,
+                        size: 17,
                         color: AppColors.primary,
                       ),
                       const SizedBox(width: 3),
@@ -3459,7 +3459,7 @@ class _MushafPageState extends State<MushafPageView> {
                       ),
                       Icon(
                         Icons.arrow_drop_down_rounded,
-                        size: 15,
+                        size: 18,
                         color: AppColors.primary,
                       ),
                     ],
@@ -3577,7 +3577,7 @@ class _MushafPageState extends State<MushafPageView> {
                             Icon(
                               Icons.menu_book_rounded,
                               color: AppColors.primary,
-                              size: 14.r,
+                              size: 17.r,
                             ),
                             SizedBox(width: 4.w),
                             Text(
@@ -3765,7 +3765,7 @@ class _MushafPageState extends State<MushafPageView> {
                           children: [
                             Icon(
                               Icons.record_voice_over_rounded,
-                              size: 16.sp,
+                              size: 18.sp,
                               color: Colors.teal.shade700,
                             ),
                             SizedBox(width: 4.w),

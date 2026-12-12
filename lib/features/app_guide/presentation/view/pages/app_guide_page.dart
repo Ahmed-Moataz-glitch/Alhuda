@@ -355,7 +355,7 @@ class _AppGuidePageState extends State<AppGuidePage>
                     Icon(
                       Icons.play_circle_fill_rounded,
                       color: Colors.green.shade700,
-                      size: 13.sp,
+                      size: 16.sp,
                     ),
                     SizedBox(width: 4.w),
                     Text(

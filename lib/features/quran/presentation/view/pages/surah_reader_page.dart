@@ -542,7 +542,7 @@ class _SurahReaderPageState extends State<SurahReaderPage> {
                           ),
                           padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
                         ),
-                        icon: const Icon(Icons.menu_book_rounded, size: 16),
+                        icon: const Icon(Icons.menu_book_rounded, size: 19),
                         label: Text(
                           'التفسير',
                           style: TextStyle(
@@ -740,7 +740,7 @@ class _SurahReaderPageState extends State<SurahReaderPage> {
         children: [
           TextButton.icon(
             onPressed: _currentSurah > 1 ? () => _changeSurah(_currentSurah - 1) : null,
-            icon: const Icon(Icons.arrow_back_ios_rounded, size: 16),
+            icon: const Icon(Icons.arrow_back_ios_rounded, size: 18),
             label: const Text('السورة السابقة', style: TextStyle(fontFamily: 'Almarai')),
             style: TextButton.styleFrom(foregroundColor: AppColors.primary),
           ),
@@ -755,7 +755,7 @@ class _SurahReaderPageState extends State<SurahReaderPage> {
           TextButton.icon(
             onPressed: _currentSurah < 114 ? () => _changeSurah(_currentSurah + 1) : null,
             icon: const Text('السورة التالية', style: TextStyle(fontFamily: 'Almarai')),
-            label: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+            label: const Icon(Icons.arrow_forward_ios_rounded, size: 18),
             style: TextButton.styleFrom(foregroundColor: AppColors.primary),
           ),
         ],

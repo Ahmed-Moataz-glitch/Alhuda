@@ -231,7 +231,7 @@ class _QuranSearchPageState extends State<QuranSearchPage> {
                                             foregroundColor: AppColors.primary,
                                             padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
                                           ),
-                                          icon: const Icon(Icons.menu_book_rounded, size: 16),
+                                          icon: const Icon(Icons.menu_book_rounded, size: 19),
                                           label: const Text('التفسير', style: TextStyle(fontFamily: 'Almarai')),
                                           onPressed: () {
                                             TafsirBottomSheet.show(
@@ -248,7 +248,7 @@ class _QuranSearchPageState extends State<QuranSearchPage> {
                                               foregroundColor: AppColors.primary,
                                               padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
                                             ),
-                                            icon: const Icon(Icons.menu_book_rounded, size: 16),
+                                            icon: const Icon(Icons.menu_book_rounded, size: 19),
                                             label: const Text('المصحف', style: TextStyle(fontFamily: 'Almarai')),
                                             onPressed: () {
                                               final page = QuranService.instance.getPageNumber(item.surahNumber, item.ayahNumber);

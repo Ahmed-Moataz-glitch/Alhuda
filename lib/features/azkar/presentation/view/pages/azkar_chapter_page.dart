@@ -500,7 +500,7 @@ class _AzkarChapterPageState extends State<AzkarChapterPage> {
                                         children: [
                                           Icon(
                                             Icons.bookmark_added_outlined,
-                                            size: 16.sp,
+                                            size: 19.sp,
                                             color: AppColors.primary,
                                           ),
                                           SizedBox(width: 6.w),

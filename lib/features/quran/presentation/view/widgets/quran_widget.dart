@@ -284,7 +284,7 @@ class _QuranWidgetState extends State<QuranWidget> with SingleTickerProviderStat
                     ),
                     padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 6.h),
                   ),
-                  icon: const Icon(Icons.bookmark_rounded, size: 16),
+                  icon: const Icon(Icons.bookmark_rounded, size: 19),
                   label: Text(
                     'الفاصل',
                     style: TextStyle(fontFamily: 'Almarai', fontWeight: FontWeight.bold, fontSize: 12.sp),
@@ -306,7 +306,7 @@ class _QuranWidgetState extends State<QuranWidget> with SingleTickerProviderStat
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.bookmark_added_rounded, color: Colors.amberAccent, size: 16),
+                      const Icon(Icons.bookmark_added_rounded, color: Colors.amberAccent, size: 19),
                       SizedBox(width: 6.w),
                       Flexible(
                         child: Text(

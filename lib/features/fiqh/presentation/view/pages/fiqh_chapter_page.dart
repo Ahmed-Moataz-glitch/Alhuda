@@ -402,7 +402,7 @@ class _FiqhChapterPageState extends State<FiqhChapterPage> {
                               children: [
                                 Icon(
                                   Icons.check_circle_outline_rounded,
-                                  size: 16.sp,
+                                  size: 19.sp,
                                   color: AppColors.primary,
                                 ),
                                 SizedBox(width: 6.w),
@@ -568,7 +568,7 @@ class _FiqhChapterPageState extends State<FiqhChapterPage> {
                             children: [
                               Icon(
                                 Icons.lightbulb_outline_rounded,
-                                size: 16.sp,
+                                size: 19.sp,
                                 color: isDark
                                     ? Colors.amber.shade300
                                     : const Color(0xFFF57F17),

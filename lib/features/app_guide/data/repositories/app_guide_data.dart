@@ -8,6 +8,7 @@ import 'package:alhuda/features/hadith/presentation/view/widgets/hadith_widget.d
 import 'package:alhuda/features/prayer_times/presentation/view/widgets/prayer_times_widget.dart';
 import 'package:alhuda/features/qibla/presentation/view/pages/qiblah_page.dart';
 import 'package:alhuda/features/quran/presentation/view/widgets/quran_widget.dart';
+import 'package:alhuda/features/tajweed_mutun/presentation/view/widgets/tajweed_mutun_widget.dart';
 import 'package:alhuda/features/takweem/presentation/view/widgets/hijri_calendar_widget.dart';
 import 'package:alhuda/features/tasbeeh/presentation/view/widgets/tasbeeh_widget.dart';
 
@@ -163,6 +164,22 @@ class AppGuideData {
             'فهرسة مريحة للوصول السريع إلى أي مسألة',
           ],
           navigationBuilder: (_) => const FiqhWidget(),
+        ),
+        AppFeatureInfo(
+          id: 'tajweed_mutun',
+          title: 'متون التجويد',
+          subtitle: 'تحفة الأطفال والمقدمة الجزرية صوتاً ونصاً',
+          description:
+              'متنا التجويد المعتمدان: تحفة الأطفال للجمزوري والمقدمة الجزرية لابن الجزري، مع تلاوة صوتية متزامنة بيتاً ببيت وإمكانية التحميل بدون إنترنت وتكرار الحفظ.',
+          badge: 'صوت ونص',
+          icon: Icons.import_contacts_rounded,
+          highlights: [
+            'متن تحفة الأطفال كاملاً (٦١ بيتاً) والمقدمة الجزرية (١٠٩ أبيات)',
+            'استماع متزامن مع تظليل البيت المقروء وتمرير تلقائي للنص',
+            'تعدد القراء وإمكانية تكرار البيت أو الباب وسرعة القراءة للحفظ',
+            'تحميل التلاوة للاستماع بدون إنترنت مع تتبع نسبة الحفظ والمفضلة',
+          ],
+          navigationBuilder: (_) => const TajweedMutunWidget(),
         ),
       ];
 

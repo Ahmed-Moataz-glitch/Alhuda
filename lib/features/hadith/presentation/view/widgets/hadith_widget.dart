@@ -565,7 +565,7 @@ class _HadithWidgetState extends State<HadithWidget> {
               ),
               Icon(
                 Icons.arrow_forward_ios_rounded,
-                size: 16.sp,
+                size: 18.sp,
                 color:
                     AppColors.textSecondary.withValues(alpha: 0.6),
               ),

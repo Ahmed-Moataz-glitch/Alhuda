@@ -151,7 +151,7 @@ class _FontSizeBottomSheetState extends State<FontSizeBottomSheet> {
                             ),
                             onPressed: () =>
                                 service.resetScale(_selectedFeature),
-                            icon: Icon(Icons.restart_alt_rounded, size: 16.sp),
+                            icon: Icon(Icons.restart_alt_rounded, size: 19.sp),
                             label: Text(
                               'إعادة ضبط',
                               style: TextStyle(
@@ -165,7 +165,7 @@ class _FontSizeBottomSheetState extends State<FontSizeBottomSheet> {
                           icon: Icon(
                             Icons.close_rounded,
                             color: AppColors.textSecondary,
-                            size: 20.sp,
+                            size: 22.sp,
                           ),
                           tooltip: 'إغلاق',
                           onPressed: () => Navigator.pop(context),
@@ -274,7 +274,7 @@ class _FontSizeBottomSheetState extends State<FontSizeBottomSheet> {
         ),
         SizedBox(height: 8.h),
         SizedBox(
-          height: 38.h,
+          height: 40.h,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -295,7 +295,7 @@ class _FontSizeBottomSheetState extends State<FontSizeBottomSheet> {
                 borderRadius: BorderRadius.circular(10.r),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
+                  padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 6.h),
                   decoration: BoxDecoration(
                     color: isSelected
                         ? AppColors.primary
@@ -313,10 +313,10 @@ class _FontSizeBottomSheetState extends State<FontSizeBottomSheet> {
                     children: [
                       Icon(
                         feature.icon,
-                        size: 15.sp,
+                        size: 17.sp,
                         color: isSelected ? Colors.white : AppColors.primary,
                       ),
-                      SizedBox(width: 6.w),
+                      SizedBox(width: 5.w),
                       Text(
                         feature.title,
                         style: TextStyle(
@@ -394,7 +394,7 @@ class _FontSizeBottomSheetState extends State<FontSizeBottomSheet> {
                   children: [
                     Icon(
                       Icons.remove_red_eye_rounded,
-                      size: 15.sp,
+                      size: 18.sp,
                       color: AppColors.primary,
                     ),
                     SizedBox(width: 6.w),
@@ -507,7 +507,7 @@ class _FontSizeBottomSheetState extends State<FontSizeBottomSheet> {
                             child: Icon(
                               Icons.menu_book_rounded,
                               color: AppColors.primary,
-                              size: 17.sp,
+                              size: 20.sp,
                             ),
                           ),
                           SizedBox(width: 8.w),

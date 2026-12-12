@@ -393,7 +393,7 @@ class _AdhanSettingsBottomSheetState extends State<AdhanSettingsBottomSheet> {
           children: [
             Icon(
               icon,
-              size: 16.sp,
+              size: 18.sp,
               color: isSelected ? AppColors.background : AppColors.primary,
             ),
             SizedBox(width: 4.w),

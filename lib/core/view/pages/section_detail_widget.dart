@@ -63,7 +63,7 @@ class _SectionDetailWidgetState extends State<SectionDetailWidget> {
               icon: Icon(
                 Icons.arrow_back_ios_new_rounded,
                 color: AppColors.primary,
-                size: 20.sp,
+                size: 22.sp,
               ),
               tooltip: 'رجوع',
               onPressed: () => Navigator.pop(context),
@@ -85,7 +85,7 @@ class _SectionDetailWidgetState extends State<SectionDetailWidget> {
                 icon: Icon(
                   Icons.format_size_rounded,
                   color: AppColors.primary,
-                  size: 24.sp,
+                  size: 26.sp,
                 ),
                 tooltip: 'تعديل حجم خط ${feature.title}',
                 onPressed: () => FontSizeBottomSheet.show(

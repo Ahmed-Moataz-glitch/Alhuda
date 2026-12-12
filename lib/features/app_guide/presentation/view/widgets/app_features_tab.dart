@@ -212,7 +212,7 @@ class _AppFeaturesTabState extends State<AppFeaturesTab> {
                     Icon(
                       Icons.check_circle_rounded,
                       color: AppColors.primary,
-                      size: 14.sp,
+                      size: 17.sp,
                     ),
                     SizedBox(width: 8.w),
                     Expanded(
