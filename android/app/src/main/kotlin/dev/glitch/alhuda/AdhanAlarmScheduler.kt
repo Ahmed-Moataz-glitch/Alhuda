@@ -84,7 +84,7 @@ object AdhanAlarmScheduler {
                 val rawRes = map["rawRes"] as? String
                 val title = map["title"] as? String
                 val muadhin = map["muadhin"] as? String
-                val volume = (map["volume"] as? Number)?.toDouble() ?: 1.0
+                val volume = (map["volume"] as? Number)?.toDouble() ?: 0.5
                 val isAlarmMode = (map["isAlarmMode"] as? Boolean) ?: true
                 val prePrayerMinutes = (map["prePrayerMinutes"] as? Number)?.toInt() ?: 15
 

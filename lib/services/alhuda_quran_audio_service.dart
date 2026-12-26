@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:alhuda/core/constants/app_constants.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -225,6 +226,7 @@ class AlhudaQuranAudioService {
   ];
 
   AudioPlayer? _player;
+  bool _listenersAttached = false;
   final ValueNotifier<QuranAudioState> state =
       ValueNotifier(const QuranAudioState());
 
@@ -239,11 +241,29 @@ class AlhudaQuranAudioService {
   double _speed = 1.0;
   double get speed => _speed;
 
+  double _volume = AppConstants.defaultVolume;
+  double get volume => _volume;
+
   int _repeatCount = 0;
   int _currentRepeat = 0;
 
+  Future<AudioPlayer> _ensurePlayer() async {
+    if (_player == null) {
+      _player = AudioPlayer();
+      await _applyPlayerVolume();
+    }
+    return _player!;
+  }
+
+  Future<void> _applyPlayerVolume() async {
+    try {
+      await _player?.setVolume(_volume);
+    } catch (e) {
+      debugPrint('Error applying Quran audio volume: $e');
+    }
+  }
+
   Future<void> init() async {
-    _player ??= AudioPlayer();
     final saved = await storage.getInt('quran_audio_reciter');
     if (saved != null && saved >= 0 && saved < reciters.length) {
       _reciterIndex = saved;
@@ -255,8 +275,16 @@ class AlhudaQuranAudioService {
         orElse: () => AudioQuality.medium,
       );
     }
+    final savedVolume = await storage.getInt('quran_audio_volume_percent');
+    if (savedVolume != null) {
+      _volume = (savedVolume.clamp(0, 100)) / 100.0;
+    }
 
-    _player!.playerStateStream.listen((s) {
+    final player = await _ensurePlayer();
+    if (_listenersAttached) return;
+    _listenersAttached = true;
+
+    player.playerStateStream.listen((s) {
       state.value = state.value.copyWith(
         isPlaying: s.playing,
         isLoading: s.processingState == ProcessingState.loading ||
@@ -268,11 +296,11 @@ class AlhudaQuranAudioService {
       }
     });
 
-    _player!.positionStream.listen((pos) {
+    player.positionStream.listen((pos) {
       state.value = state.value.copyWith(position: pos);
     });
 
-    _player!.durationStream.listen((dur) {
+    player.durationStream.listen((dur) {
       if (dur != null) {
         state.value = state.value.copyWith(duration: dur);
       }
@@ -281,7 +309,7 @@ class AlhudaQuranAudioService {
 
   /// Play a specific ayah
   Future<void> playAyah(int surah, int ayah) async {
-    _player ??= AudioPlayer();
+    final player = await _ensurePlayer();
     final s3 = surah.toString().padLeft(3, '0');
     final a3 = ayah.toString().padLeft(3, '0');
     final reciter = reciters[_reciterIndex];
@@ -300,10 +328,10 @@ class AlhudaQuranAudioService {
         if (kRifaatSurahs.contains(surah)) {
           final localFile = await _localAudioFile('muhammad-refaat', '$s3.mp3');
           if (localFile.existsSync()) {
-            await _player!.setFilePath(localFile.path);
+            await player.setFilePath(localFile.path);
           } else {
             final url = '$_rifaatBaseUrl$s3.mp3';
-            await _player!.setUrl(url);
+            await player.setUrl(url);
           }
         } else {
           // Graceful fallback to Minshawi Murattal for unrecorded surahs
@@ -311,10 +339,10 @@ class AlhudaQuranAudioService {
           final fileName = '$s3$a3.mp3';
           final localFile = await _localAudioFile(cdnPath, fileName);
           if (localFile.existsSync()) {
-            await _player!.setFilePath(localFile.path);
+            await player.setFilePath(localFile.path);
           } else {
             final url = '$_baseUrl$cdnPath/$fileName';
-            await _player!.setUrl(url);
+            await player.setUrl(url);
           }
         }
       } else {
@@ -324,13 +352,14 @@ class AlhudaQuranAudioService {
 
         final localFile = await _localAudioFile(cdnPath, fileName);
         if (localFile.existsSync()) {
-          await _player!.setFilePath(localFile.path);
+          await player.setFilePath(localFile.path);
         } else {
           final url = '$_baseUrl$cdnPath/$fileName';
-          await _player!.setUrl(url);
+          await player.setUrl(url);
         }
       }
-      _player!.play();
+      await _applyPlayerVolume();
+      player.play();
     } catch (e) {
       debugPrint('Error playing ayah audio: $e');
       state.value = state.value.copyWith(isLoading: false, isPlaying: false);
@@ -391,6 +420,15 @@ class AlhudaQuranAudioService {
   Future<void> setSpeed(double speed) async {
     _speed = speed.clamp(0.5, 2.0);
     await _player?.setSpeed(_speed);
+  }
+
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0.0, 1.0);
+    await _applyPlayerVolume();
+    await storage.setInt(
+      'quran_audio_volume_percent',
+      (_volume * 100).round(),
+    );
   }
 
   void setRepeatCount(int count) {
@@ -640,5 +678,6 @@ class AlhudaQuranAudioService {
   void dispose() {
     _player?.dispose();
     _player = null;
+    _listenersAttached = false;
   }
 }

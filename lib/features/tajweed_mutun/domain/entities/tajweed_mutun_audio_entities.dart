@@ -1,3 +1,4 @@
+import 'package:alhuda/core/constants/app_constants.dart';
 import 'package:alhuda/features/tajweed_mutun/domain/entities/tajweed_mutun_entities.dart';
 
 /// أوضاع التكرار أثناء الاستماع لمتون التجويد
@@ -129,6 +130,7 @@ class TajweedMutunAudioState {
   final Duration position;
   final Duration duration;
   final double speed;
+  final double volume;
   final MatnRepeatMode repeatMode;
   final bool autoScroll;
   final String? errorMessage;
@@ -147,6 +149,7 @@ class TajweedMutunAudioState {
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.speed = 1.0,
+    this.volume = AppConstants.defaultVolume,
     this.repeatMode = MatnRepeatMode.none,
     this.autoScroll = true,
     this.errorMessage,
@@ -169,6 +172,7 @@ class TajweedMutunAudioState {
     Duration? position,
     Duration? duration,
     double? speed,
+    double? volume,
     MatnRepeatMode? repeatMode,
     bool? autoScroll,
     String? errorMessage,
@@ -194,6 +198,7 @@ class TajweedMutunAudioState {
       position: position ?? this.position,
       duration: duration ?? this.duration,
       speed: speed ?? this.speed,
+      volume: volume ?? this.volume,
       repeatMode: repeatMode ?? this.repeatMode,
       autoScroll: autoScroll ?? this.autoScroll,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),

@@ -667,6 +667,8 @@ class PrayerSchedulerService {
     DateTime displayPrayerTime = prayers.fajr;
     bool isNegativeCounter = false;
     int progressPercent = 0;
+    DateTime scheduleDate = now;
+    PrayerTime schedulePrayers = prayers;
 
     final activeName = currentActivePrayer;
     if (activeName != null && activeName.isNotEmpty) {
@@ -706,12 +708,19 @@ class PrayerSchedulerService {
         }
       }
 
-      // If after Isha window, next prayer is tomorrow's actual Fajr
+      // If after Isha window, next prayer is tomorrow's actual Fajr and schedule is tomorrow's
       if (displayPrayerName.isEmpty) {
         displayPrayerName = 'الفجر';
-        DateTime tomorrowFajr = prayers.fajr.add(const Duration(days: 1));
+        final tomorrowDate = DateTime(now.year, now.month, now.day + 1, 12, 0);
+        PrayerTime tomorrowPrayers = PrayerTime(
+          fajr: prayers.fajr.add(const Duration(days: 1)),
+          sunrise: prayers.sunrise.add(const Duration(days: 1)),
+          dhuhr: prayers.dhuhr.add(const Duration(days: 1)),
+          asr: prayers.asr.add(const Duration(days: 1)),
+          maghrib: prayers.maghrib.add(const Duration(days: 1)),
+          isha: prayers.isha.add(const Duration(days: 1)),
+        );
         try {
-          final tomorrowDate = now.add(const Duration(days: 1));
           final rawTomorrow = await muslimRepo.getPrayerTimes(
             location: activeLocation,
             date: tomorrowDate,
@@ -722,17 +731,18 @@ class PrayerSchedulerService {
             ),
           );
           if (rawTomorrow != null) {
-            final adjustedTomorrow = EgyptDstHelper.adjustPrayerTimesForEgypt(
+            tomorrowPrayers = EgyptDstHelper.adjustPrayerTimesForEgypt(
               prayer: rawTomorrow,
               location: activeLocation,
               date: tomorrowDate,
               mode: activeDstMode,
               additionalMinutesOffset: activeOffset,
             );
-            tomorrowFajr = adjustedTomorrow.fajr;
           }
         } catch (_) {}
-        displayPrayerTime = tomorrowFajr;
+        displayPrayerTime = tomorrowPrayers.fajr;
+        scheduleDate = tomorrowDate;
+        schedulePrayers = tomorrowPrayers;
         isNegativeCounter = false;
         prevTime = prayers.isha;
       }
@@ -747,24 +757,24 @@ class PrayerSchedulerService {
       }
     }
 
-    // Hijri date string in authentic Arabic with day name
+    // Hijri date string in authentic Arabic with day name for the target schedule day
     String hijriString = '';
     try {
-      final h = HijriDate.fromDate(now);
-      final dayName = NotificationServices.getArabicDayName(now.weekday);
+      final h = HijriDate.fromDate(scheduleDate);
+      final dayName = NotificationServices.getArabicDayName(scheduleDate.weekday);
       final monthName = NotificationServices.getArabicHijriMonthName(h.hMonth);
       hijriString = '$dayName، ${h.hDay} $monthName ${h.hYear} هـ';
     } catch (_) {}
 
-    // Build expanded timetable of all today's prayer times
+    // Build expanded timetable of the target day's prayer times (today's, or tomorrow's after Isha)
     String expandedSchedule = '';
     try {
-      final fTime = NotificationServices.formatPrayerTime(prayers.fajr);
-      final sTime = NotificationServices.formatPrayerTime(prayers.sunrise);
-      final dTime = NotificationServices.formatPrayerTime(prayers.dhuhr);
-      final aTime = NotificationServices.formatPrayerTime(prayers.asr);
-      final mTime = NotificationServices.formatPrayerTime(prayers.maghrib);
-      final iTime = NotificationServices.formatPrayerTime(prayers.isha);
+      final fTime = NotificationServices.formatPrayerTime(schedulePrayers.fajr);
+      final sTime = NotificationServices.formatPrayerTime(schedulePrayers.sunrise);
+      final dTime = NotificationServices.formatPrayerTime(schedulePrayers.dhuhr);
+      final aTime = NotificationServices.formatPrayerTime(schedulePrayers.asr);
+      final mTime = NotificationServices.formatPrayerTime(schedulePrayers.maghrib);
+      final iTime = NotificationServices.formatPrayerTime(schedulePrayers.isha);
 
       String pMark(String name) => (name == displayPrayerName) ? '◀ ' : '   ';
 

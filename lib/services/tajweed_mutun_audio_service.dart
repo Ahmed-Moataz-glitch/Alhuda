@@ -80,6 +80,12 @@ class TajweedMutunAudioService {
               speed: savedSpeed.toDouble().clamp(0.75, 1.5),
             );
           }
+          final savedVolume = decoded['volume'];
+          if (savedVolume is num) {
+            state.value = state.value.copyWith(
+              volume: savedVolume.toDouble().clamp(0.0, 1.0),
+            );
+          }
         }
       }
     } catch (e) {
@@ -97,6 +103,7 @@ class TajweedMutunAudioService {
         jsonEncode({
           'reciters': _selectedReciterByBook,
           'speed': state.value.speed,
+          'volume': state.value.volume,
         }),
         flush: true,
       );
@@ -128,9 +135,18 @@ class TajweedMutunAudioService {
     }
   }
 
+  Future<void> _applyPlayerVolume(double vol) async {
+    try {
+      await _player?.setVolume(vol);
+    } catch (e) {
+      debugPrint('Error applying tajweed mutun audio volume: $e');
+    }
+  }
+
   void _ensurePlayer() {
     if (_player != null) return;
     _player = AudioPlayer();
+    unawaited(_applyPlayerVolume(state.value.volume));
 
     _playerStateSub = _player!.playerStateStream.listen((ps) {
       final isLoading = ps.processingState == ProcessingState.loading ||
@@ -322,6 +338,7 @@ class TajweedMutunAudioService {
       }
 
       await _player!.seek(targetPos);
+      await _applyPlayerVolume(state.value.volume);
       unawaited(_player!.play());
     } catch (e) {
       debugPrint('Error playing tajweed matn audio: $e');
@@ -430,6 +447,13 @@ class TajweedMutunAudioService {
     final clamped = speed.clamp(0.75, 1.5);
     state.value = state.value.copyWith(speed: clamped);
     await _player?.setSpeed(clamped);
+    await _savePrefs();
+  }
+
+  Future<void> setVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 1.0);
+    state.value = state.value.copyWith(volume: clamped);
+    await _applyPlayerVolume(clamped);
     await _savePrefs();
   }
 
@@ -561,6 +585,7 @@ class TajweedMutunAudioService {
     _lockedChapterId = null;
     state.value = TajweedMutunAudioState(
       speed: state.value.speed,
+      volume: state.value.volume,
       autoScroll: state.value.autoScroll,
     );
   }

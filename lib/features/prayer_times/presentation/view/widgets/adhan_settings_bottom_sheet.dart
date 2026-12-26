@@ -159,23 +159,28 @@ class _AdhanSettingsBottomSheetState extends State<AdhanSettingsBottomSheet> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.notifications_active_rounded,
-                        color: AppColors.primary,
-                        size: 24.sp,
-                      ),
-                      SizedBox(width: 8.w),
-                      Text(
-                        'أصوات الأذان والتنبيهات',
-                        style: TextStyle(
-                          fontSize: 18.sp,
-                          fontWeight: FontWeight.bold,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.notifications_active_rounded,
                           color: AppColors.primary,
+                          size: 24.sp,
                         ),
-                      ),
-                    ],
+                        SizedBox(width: 8.w),
+                        Flexible(
+                          child: Text(
+                            'أصوات الأذان والتنبيهات',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 18.sp,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded),
@@ -275,28 +280,34 @@ class _AdhanSettingsBottomSheetState extends State<AdhanSettingsBottomSheet> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    vol > 0.6
-                        ? Icons.volume_up_rounded
-                        : (vol > 0.2
-                              ? Icons.volume_down_rounded
-                              : Icons.volume_mute_rounded),
-                    color: AppColors.primary,
-                    size: 20.sp,
-                  ),
-                  SizedBox(width: 8.w),
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 14.sp,
-                      fontWeight: FontWeight.bold,
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(
+                      vol > 0.6
+                          ? Icons.volume_up_rounded
+                          : (vol > 0.2
+                                ? Icons.volume_down_rounded
+                                : Icons.volume_mute_rounded),
                       color: AppColors.primary,
+                      size: 20.sp,
                     ),
-                  ),
-                ],
+                    SizedBox(width: 8.w),
+                    Flexible(
+                      child: Text(
+                        title,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.sp,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              SizedBox(width: 8.w),
               Container(
                 padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
                 decoration: BoxDecoration(
@@ -1026,12 +1037,14 @@ class _AdhanSettingsBottomSheetState extends State<AdhanSettingsBottomSheet> {
                     size: 20.sp,
                   ),
                   SizedBox(width: 8.w),
-                  Text(
-                    'وقت التنبيه قبل دخول وقت الصلاة:',
-                    style: TextStyle(
-                      fontSize: 13.5.sp,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primary,
+                  Expanded(
+                    child: Text(
+                      'وقت التنبيه قبل دخول وقت الصلاة:',
+                      style: TextStyle(
+                        fontSize: 13.5.sp,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.primary,
+                      ),
                     ),
                   ),
                 ],
@@ -1215,29 +1228,34 @@ class _AdhanSettingsBottomSheetState extends State<AdhanSettingsBottomSheet> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      isPrayerEnabled
-                          ? Icons.notifications_active_rounded
-                          : Icons.notifications_off_rounded,
-                      color: isPrayerEnabled
-                          ? AppColors.primary
-                          : AppColors.black.withAlpha(100),
-                      size: 22.sp,
-                    ),
-                    SizedBox(width: 12.w),
-                    Text(
-                      'منبه اقتراب صلاة $prayer',
-                      style: TextStyle(
-                        fontSize: 14.5.sp,
-                        fontWeight: FontWeight.bold,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Icon(
+                        isPrayerEnabled
+                            ? Icons.notifications_active_rounded
+                            : Icons.notifications_off_rounded,
                         color: isPrayerEnabled
                             ? AppColors.primary
-                            : AppColors.black.withAlpha(120),
+                            : AppColors.black.withAlpha(100),
+                        size: 22.sp,
                       ),
-                    ),
-                  ],
+                      SizedBox(width: 12.w),
+                      Flexible(
+                        child: Text(
+                          'منبه اقتراب صلاة $prayer',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14.5.sp,
+                            fontWeight: FontWeight.bold,
+                            color: isPrayerEnabled
+                                ? AppColors.primary
+                                : AppColors.black.withAlpha(120),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 Switch.adaptive(
                   value: isPrayerEnabled,

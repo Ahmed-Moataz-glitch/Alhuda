@@ -120,7 +120,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                     val rawRes = intent.getStringExtra(EXTRA_RAW_RES)
                     val title = intent.getStringExtra(EXTRA_TITLE)
                     val muadhin = intent.getStringExtra(EXTRA_MUADHIN)
-                    val volume = intent.getDoubleExtra(EXTRA_VOLUME, 1.0)
+                    val volume = intent.getDoubleExtra(EXTRA_VOLUME, 0.5)
                     val isAlarmMode = intent.getBooleanExtra(EXTRA_IS_ALARM_MODE, true)
 
                     Log.i(TAG, "Adhan exact alarm fired for $prayerName! Starting Foreground Service immediately.")
@@ -140,7 +140,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
                 ACTION_PRE_PRAYER_ALARM -> {
                     val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
                     val rawRes = intent.getStringExtra(EXTRA_RAW_RES)
-                    val volume = intent.getDoubleExtra(EXTRA_VOLUME, 1.0)
+                    val volume = intent.getDoubleExtra(EXTRA_VOLUME, 0.5)
 
                     Log.i(TAG, "Pre-prayer exact voice alarm fired for $prayerName!")
 

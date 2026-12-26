@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui';
+import 'package:alhuda/core/constants/app_constants.dart';
 import 'package:alhuda/core/services/notification_services.dart';
 import 'package:alhuda/core/services/prayer_scheduler_service.dart';
 import 'package:alhuda/features/prayer_times/data/models/adhan_model.dart';
@@ -30,8 +31,8 @@ class AdhanAudioService extends ChangeNotifier {
   PlayerState _playerState = PlayerState.stopped;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
-  double _adhanVolume = 1.0;
-  double _prePrayerVolume = 1.0;
+  double _adhanVolume = AppConstants.defaultVolume;
+  double _prePrayerVolume = AppConstants.defaultVolume;
   bool _isPersistentNotificationEnabled = true;
   bool _isPrePrayerAlertEnabled = true;
   bool _isAlarmMode = true;
@@ -60,6 +61,7 @@ class AdhanAudioService extends ChangeNotifier {
   StreamSubscription? _durSubscription;
   StreamSubscription? _completeSubscription;
   ReceivePort? _controlPort;
+  Future<void> _saveQueue = Future.value();
 
   AdhanAudioService._internal() {
     _initListeners();
@@ -137,25 +139,28 @@ class AdhanAudioService extends ChangeNotifier {
     }
   }
 
-  Future<void> _saveSettings() async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/alhuda_adhan_settings.json');
-      final data = {
-        'selectedSoundId': _selectedSound.id,
-        'prayerAlerts': _prayerAlerts,
-        'adhanVolume': _adhanVolume,
-        'prePrayerVolume': _prePrayerVolume,
-        'isAlarmMode': _isAlarmMode,
-        'isPersistentNotificationEnabled': _isPersistentNotificationEnabled,
-        'isPrePrayerAlertEnabled': _isPrePrayerAlertEnabled,
-        'prePrayerMinutes': _prePrayerMinutes,
-        'prePrayerAlerts': _prePrayerAlerts,
-      };
-      await file.writeAsString(jsonEncode(data), flush: true);
-    } catch (e) {
-      debugPrint('Error saving adhan settings: $e');
-    }
+  Future<void> _saveSettings() {
+    _saveQueue = _saveQueue.catchError((_) {}).then((_) async {
+      try {
+        final dir = await getApplicationDocumentsDirectory();
+        final file = File('${dir.path}/alhuda_adhan_settings.json');
+        final data = {
+          'selectedSoundId': _selectedSound.id,
+          'prayerAlerts': _prayerAlerts,
+          'adhanVolume': _adhanVolume,
+          'prePrayerVolume': _prePrayerVolume,
+          'isAlarmMode': _isAlarmMode,
+          'isPersistentNotificationEnabled': _isPersistentNotificationEnabled,
+          'isPrePrayerAlertEnabled': _isPrePrayerAlertEnabled,
+          'prePrayerMinutes': _prePrayerMinutes,
+          'prePrayerAlerts': _prePrayerAlerts,
+        };
+        await file.writeAsString(jsonEncode(data), flush: true);
+      } catch (e) {
+        debugPrint('Error saving adhan settings: $e');
+      }
+    });
+    return _saveQueue;
   }
 
   void _initListeners() {

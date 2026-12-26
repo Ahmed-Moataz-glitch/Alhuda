@@ -3,13 +3,19 @@ import 'package:alhuda/core/constants/app_constants.dart';
 import 'package:alhuda/core/services/adhan_audio_service.dart';
 import 'package:alhuda/core/services/notification_services.dart';
 import 'package:alhuda/features/prayer_times/data/models/adhan_model.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:alhuda/features/prayer_times/presentation/view/widgets/adhan_settings_bottom_sheet.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  late Directory tempDir;
+
   setUpAll(() async {
+    tempDir = await Directory.systemTemp.createTemp('adhan_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
       const MethodChannel('xyz.luan/audioplayers.global'),
@@ -33,10 +39,19 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
-      (MethodCall methodCall) async => '.',
+      (MethodCall methodCall) async => tempDir.path,
     );
 
     await NotificationServices.initializeNotifications();
+  });
+
+  tearDownAll(() async {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    try {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    } catch (_) {}
   });
 
   group('Adhan Model & Service Tests', () {
@@ -95,7 +110,9 @@ void main() {
     });
 
     test('AdhanAudioService manages volume correctly with clamping', () {
+      expect(AppConstants.defaultVolume, equals(0.5));
       final service = AdhanAudioService();
+      expect(service.adhanVolume, equals(AppConstants.defaultVolume));
       expect(service.adhanVolume, greaterThanOrEqualTo(0.1));
       expect(service.adhanVolume, lessThanOrEqualTo(1.0));
 
@@ -114,15 +131,16 @@ void main() {
       service.setAdhanVolume(0.01);
       expect(service.adhanVolume, equals(0.1));
 
-      // Reset to 1.0
-      service.setAdhanVolume(1.0);
-      expect(service.adhanVolume, equals(1.0));
+      // Reset to default (50%)
+      service.setAdhanVolume(AppConstants.defaultVolume);
+      expect(service.adhanVolume, equals(AppConstants.defaultVolume));
 
       service.removeListener(listener);
     });
 
     test('AdhanAudioService manages pre-prayer volume correctly with clamping', () {
       final service = AdhanAudioService();
+      expect(service.prePrayerVolume, equals(AppConstants.defaultVolume));
       expect(service.prePrayerVolume, greaterThanOrEqualTo(0.1));
       expect(service.prePrayerVolume, lessThanOrEqualTo(1.0));
 
@@ -141,9 +159,9 @@ void main() {
       service.setPrePrayerVolume(0.01);
       expect(service.prePrayerVolume, equals(0.1));
 
-      // Reset to 1.0
-      service.setPrePrayerVolume(1.0);
-      expect(service.prePrayerVolume, equals(1.0));
+      // Reset to default (50%)
+      service.setPrePrayerVolume(AppConstants.defaultVolume);
+      expect(service.prePrayerVolume, equals(AppConstants.defaultVolume));
 
       service.removeListener(listener);
     });
@@ -420,12 +438,41 @@ void main() {
       expect(service.prePrayerVolume, closeTo(0.6, 0.001));
 
       // Cleanup
-      service.setAdhanVolume(1.0);
-      service.setPrePrayerVolume(1.0);
+      service.setAdhanVolume(AppConstants.defaultVolume);
+      service.setPrePrayerVolume(AppConstants.defaultVolume);
       messenger.setMockMethodCallHandler(
         const MethodChannel('com.example.alhuda/adhan'),
         (MethodCall methodCall) async => true,
       );
+    });
+
+    testWidgets('AdhanSettingsBottomSheet displays 50% default volume for Adhan and pre-prayer alerts',
+        (WidgetTester tester) async {
+      final service = AdhanAudioService();
+      service.setAdhanVolume(AppConstants.defaultVolume, reschedule: false);
+      service.setPrePrayerVolume(AppConstants.defaultVolume, reschedule: false);
+
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.6;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ScreenUtilInit(
+          designSize: const Size(411, 869),
+          builder: (_, __) => const MaterialApp(
+            home: Scaffold(body: AdhanSettingsBottomSheet()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('50%'), findsOneWidget);
+
+      await tester.tap(find.text('منبه قبل الصلاة'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('50%'), findsOneWidget);
     });
   });
 }

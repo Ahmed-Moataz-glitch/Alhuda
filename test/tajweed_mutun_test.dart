@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:alhuda/core/constants/app_constants.dart';
 import 'package:alhuda/core/services/font_size_service.dart';
 import 'package:alhuda/features/tajweed_mutun/data/datasources/tajweed_mutun_audio_data.dart';
 import 'package:alhuda/features/tajweed_mutun/data/repositories/tajweed_mutun_repository_impl.dart';
@@ -168,6 +169,16 @@ void main() {
       expect(audio.state.value.autoScroll, isTrue);
       audio.toggleAutoScroll();
       expect(audio.state.value.autoScroll, isFalse);
+
+      expect(audio.state.value.volume, closeTo(AppConstants.defaultVolume, 0.001));
+      await audio.setVolume(0.85);
+      expect(audio.state.value.volume, closeTo(0.85, 0.001));
+      await audio.setVolume(1.5);
+      expect(audio.state.value.volume, closeTo(1.0, 0.001));
+      await audio.setVolume(-0.2);
+      expect(audio.state.value.volume, closeTo(0.0, 0.001));
+      await audio.setVolume(AppConstants.defaultVolume);
+      expect(audio.state.value.volume, closeTo(0.5, 0.001));
 
       await audio.setSpeed(1.25);
       expect(audio.state.value.speed, closeTo(1.25, 0.001));

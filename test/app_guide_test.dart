@@ -1,4 +1,10 @@
+import 'dart:io';
+import 'package:alhuda/core/constants/app_constants.dart';
 import 'package:alhuda/features/app_guide/data/repositories/app_guide_data.dart';
+import 'package:alhuda/features/app_guide/presentation/view/pages/app_guide_page.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -12,6 +18,98 @@ void main() {
       );
       expect(AppGuideData.videoTitle, isNotEmpty);
       expect(AppGuideData.videoDescription, isNotEmpty);
+    });
+
+    test('Default video/app volume constant is 50%', () {
+      expect(AppConstants.defaultVolume, equals(0.5));
+    });
+
+    testWidgets('AppGuidePage configures BetterPlayer with 50% default volume',
+        (WidgetTester tester) async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final tempDir = await tester.runAsync(() async {
+        final dir = await Directory.systemTemp.createTemp('app_guide_test_');
+        final dummyVideo = File('${dir.path}/app_guide.mp4');
+        await dummyVideo.writeAsBytes(const <int>[0, 1, 2, 3]);
+        return dir;
+      });
+
+      final videoCalls = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (MethodCall methodCall) async => tempDir!.path,
+      );
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('better_player_channel'),
+        (MethodCall methodCall) async {
+          videoCalls.add(methodCall);
+          if (methodCall.method == 'create') {
+            return <String, dynamic>{'textureId': 1};
+          }
+          return null;
+        },
+      );
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('better_player_channel/videoEvents1'),
+        (MethodCall methodCall) async => null,
+      );
+
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('better_player_channel'),
+          null,
+        );
+        messenger.setMockMethodCallHandler(
+          const MethodChannel('better_player_channel/videoEvents1'),
+          null,
+        );
+        await tester.runAsync(() async {
+          if (tempDir != null && await tempDir.exists()) {
+            await tempDir.delete(recursive: true);
+          }
+        });
+      });
+
+      tester.view.physicalSize = const Size(1600, 2400);
+      tester.view.devicePixelRatio = 2.6;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ScreenUtilInit(
+          designSize: const Size(411, 869),
+          builder: (_, __) => const MaterialApp(
+            home: AppGuidePage(),
+          ),
+        ),
+      );
+
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+
+      expect(
+        videoCalls.any(
+          (call) =>
+              call.method == 'setVolume' &&
+              (call.arguments as Map)['volume'] == 0.5,
+        ),
+        isTrue,
+        reason: 'Expected setVolume(0.5) call, got: '
+            '${videoCalls.map((c) => '${c.method}:${c.arguments}').toList()}',
+      );
     });
 
     test('Features list contains all key application sections with valid data', () {

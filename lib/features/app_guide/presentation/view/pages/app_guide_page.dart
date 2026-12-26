@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:alhuda/core/constants/app_colors.dart';
+import 'package:alhuda/core/constants/app_constants.dart';
 import 'package:alhuda/core/utils/adaptive_layout_helper.dart';
 import 'package:alhuda/features/app_guide/data/repositories/app_guide_data.dart';
 import 'package:alhuda/features/app_guide/presentation/view/widgets/app_features_tab.dart';
@@ -82,6 +84,9 @@ class _AppGuidePageState extends State<AppGuidePage>
         loadingColor: AppColors.primary,
       );
 
+      BetterPlayerController? createdController;
+      var initialVolumeApplied = false;
+
       final betterPlayerConfiguration = BetterPlayerConfiguration(
         aspectRatio: 16 / 9,
         fit: BoxFit.contain,
@@ -98,12 +103,25 @@ class _AppGuidePageState extends State<AppGuidePage>
           DeviceOrientation.portraitDown,
         ],
         controlsConfiguration: controlsConfiguration,
+        eventListener: (BetterPlayerEvent event) {
+          if (event.betterPlayerEventType == BetterPlayerEventType.initialized &&
+              !initialVolumeApplied) {
+            initialVolumeApplied = true;
+            try {
+              createdController?.setVolume(AppConstants.defaultVolume);
+            } catch (_) {}
+          }
+        },
       );
 
       final controller = BetterPlayerController(
         betterPlayerConfiguration,
         betterPlayerDataSource: betterPlayerDataSource,
       );
+      createdController = controller;
+      try {
+        unawaited(controller.setVolume(AppConstants.defaultVolume));
+      } catch (_) {}
 
       if (mounted) {
         setState(() {

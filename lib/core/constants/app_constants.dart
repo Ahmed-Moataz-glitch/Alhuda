@@ -8,6 +8,7 @@ abstract class AppConstants {
       'تذكيرك بذكر الله يرفع درجاتك ويزيد من حسناتك';
   static const int notificationId = 0;
   static const Duration reminderInterval = Duration(hours: 8);
+  static const double defaultVolume = 0.5;
 
   // Store & Version Configuration
   static const String playStorePackageName = 'dev.glitch.alhuda';

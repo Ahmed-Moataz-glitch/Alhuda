@@ -89,7 +89,7 @@ class AdhanForegroundService : Service() {
             rawRes: String? = null,
             title: String? = null,
             muadhin: String? = null,
-            volume: Double = 1.0,
+            volume: Double = 0.5,
             isAlarmMode: Boolean = true
         ) {
             if (isPlaying && currentPrayerName == prayerName && (System.currentTimeMillis() - lastStartTimeMillis) < 10_000L) {
@@ -517,7 +517,7 @@ class AdhanForegroundService : Service() {
 
                 val (collapsedText, expandedBigText) = AdhanAlarmScheduler.buildPersistentBody(
                     appContext,
-                    minAfterMillis,
+                    nextPrayer?.triggerAtMillis ?: minAfterMillis,
                     nextPrayer?.prayerName
                 )
 
@@ -566,7 +566,7 @@ class AdhanForegroundService : Service() {
             val rawRes = intent.getStringExtra(EXTRA_RAW_RES)
             val title = intent.getStringExtra(EXTRA_TITLE)
             val muadhin = intent.getStringExtra(EXTRA_MUADHIN)
-            val volume = intent.getDoubleExtra(EXTRA_VOLUME, 1.0)
+            val volume = intent.getDoubleExtra(EXTRA_VOLUME, 0.5)
             val isAlarmMode = intent.getBooleanExtra(EXTRA_IS_ALARM_MODE, true)
 
             handleStart(

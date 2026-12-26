@@ -143,7 +143,7 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val rawRes = call.argument<String>("rawRes")
                 val title = call.argument<String>("title")
                 val muadhin = call.argument<String>("muadhin")
-                val volume = call.argument<Double>("volume") ?: 1.0
+                val volume = call.argument<Double>("volume") ?: 0.5
                 val isAlarmMode = call.argument<Boolean>("isAlarmMode") ?: true
 
                 if (ctx != null) {
@@ -234,7 +234,7 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             }
 
             "setAdhanVolume" -> {
-                val volume = call.argument<Double>("volume") ?: 1.0
+                val volume = call.argument<Double>("volume") ?: 0.5
                 if (ctx != null) {
                     val playerVol = if (AdhanForegroundService.isPlaying) {
                         AdhanForegroundService.updateLiveVolume(ctx, volume)
@@ -248,7 +248,7 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             }
 
             "updateLiveAdhanVolume" -> {
-                val volume = call.argument<Double>("volume") ?: 1.0
+                val volume = call.argument<Double>("volume") ?: 0.5
                 if (ctx != null && AdhanForegroundService.isPlaying) {
                     result.success(AdhanForegroundService.updateLiveVolume(ctx, volume))
                 } else {
@@ -362,7 +362,7 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         val rawRes = call.argument<String>("rawRes")
                         val title = call.argument<String>("title")
                         val muadhin = call.argument<String>("muadhin")
-                        val volume = call.argument<Double>("volume") ?: 1.0
+                        val volume = call.argument<Double>("volume") ?: 0.5
                         val isAlarmMode = call.argument<Boolean>("isAlarmMode") ?: true
                         val res = AdhanAlarmScheduler.scheduleTestAlarm(
                             context = ctx,
@@ -390,7 +390,7 @@ class AdhanPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         val delaySeconds = call.argument<Int>("delaySeconds") ?: 10
                         val prayerName = call.argument<String>("prayerName") ?: "الظهر"
                         val rawRes = call.argument<String>("rawRes")
-                        val volume = call.argument<Double>("volume") ?: 1.0
+                        val volume = call.argument<Double>("volume") ?: 0.5
                         val res = AdhanAlarmScheduler.scheduleTestPrePrayerAlarm(
                             context = ctx,
                             delaySeconds = delaySeconds,
